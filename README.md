@@ -1,0 +1,121 @@
+# Dotfiles
+
+Bootstrap Daksh's terminal setup on Ubuntu or macOS, on x86_64 or ARM64. Configs
+were captured from the active machine, with personal absolute paths removed.
+
+From a checkout:
+
+```sh
+bash bootstrap.sh
+```
+
+On a new machine, after these changes have been pushed to `main`:
+
+```sh
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/dawksh/dotfiles/main/bootstrap.sh)"
+```
+
+The standalone command installs Git first, then clones the repo over HTTPS into
+`~/.local/share/dotfiles`. It never requires an SSH key. If that checkout already
+exists, run its `bootstrap.sh` instead. For Ubuntu images without curl, install it
+first: `sudo apt-get update && sudo apt-get install -y curl` (omit `sudo` as root).
+
+Run as the user whose home you want configured. Ubuntu supports root directly or
+a regular user with sudo access; macOS needs a regular admin user. Do not run the
+whole script with `sudo`. A sudo password may be needed. Use Ubuntu 22.04+ or a
+macOS version supported by Homebrew and Bun; fresh macOS installations may also
+need Apple's Command Line Tools installed through Homebrew's installer.
+
+The script installs:
+
+- Git, Zsh, Bun, Oh My Zsh, Neovim, and tmux.
+- ripgrep, fd, fzf, lazygit, Node.js/npm, Python, and build tools for the editor.
+  Ubuntu uses apt and official binary releases; macOS uses Homebrew and official
+  installers. Ubuntu gets a current Node LTS binary if Node 22+ isn't installed.
+- Neovim **v0.11.3**, matching the source machine, and the plugin revisions in
+  `nvim/lazy-lock.json`. It restores plugins in headless mode. Language servers,
+  formatters, and parsers managed by Mason/Tree-sitter may finish installing when
+  you first open Neovim; they need internet access. Run `:LazyHealth` to inspect.
+
+It copies the following configs and changes the user's login shell to Zsh:
+
+| Source | Destination | Settings |
+| --- | --- | --- |
+| `shell/zshrc` | `~/.zshrc` | Oh My Zsh `amuse`, Git plugin, `vi`, `taa`, `tdd` aliases |
+| `shell/zprofile` | `~/.zprofile` | Portable Homebrew and PATH setup |
+| `shell/env.zsh` | `~/.config/dotfiles/env.zsh` | Bun/local binaries, Neovim as editor |
+| `git/gitconfig` | `~/.config/dotfiles/gitconfig` | Git identity: daksh / akshd@outlook.com |
+| `git/ignore` | `~/.config/git/ignore` | Ignore local Claude settings |
+| `tmux/tmux.conf` | `~/.tmux.conf` | Ctrl-A prefix, mouse, colors, pane/window bindings |
+| `nvim/` | `~/.config/nvim/` | LazyVim, Gruvbox, TypeScript/JSON, Pyright, hidden-file picker |
+
+`XDG_CONFIG_HOME` and `ZDOTDIR` are respected. Git uses an include for the managed
+identity, preserving existing credential helpers and other settings. The ignore
+file uses Git's default XDG location; an existing `core.excludesFile` still takes
+precedence. Optional NVM, rbenv, Solana, OpenCode, CRE, OKC, and Java integrations
+are enabled only if installed. These tools and the local supertree integration
+are not installed by this repo.
+
+Add machine-specific settings/secrets to `~/.zshrc.local` or
+`~/.zprofile.local`; these are sourced last and aren't managed by the script.
+SSH keys, API tokens, GitHub authentication, and application state are not copied.
+For editor icons, select a Nerd Font in the terminal on your laptop, including
+when connecting to a server over SSH.
+
+At the end, the script asks for a **Tailscale auth key** (`tskey-auth-…`) with input
+hidden. Press Enter to skip both installation and enrollment. If supplied, it
+installs Tailscale, starts its service, and registers this device. The key is read
+through a temporary file with mode 600 and deleted on exit; it never becomes a
+command-line argument or part of the configs/backups. Get a key from the
+[Tailscale admin console](https://login.tailscale.com/admin/settings/keys).
+
+For an unattended run, use a protected key file:
+
+```sh
+bash bootstrap.sh --yes --tailscale-auth-key-file /secure/path/tailscale-key
+```
+
+`TAILSCALE_AUTH_KEY` or `TAILSCALE_AUTH_KEY_FILE` can also be supplied by a secret
+manager. `--yes` skips Tailscale unless a key is supplied. A failed enrollment
+exits with an error and can be retried; configurations are already installed.
+Ubuntu needs a running systemd service manager and TUN support. macOS reuses an
+existing Tailscale desktop app when available; otherwise it installs Homebrew's
+CLI/daemon. This daemon differs from the native macOS app, including its DNS
+integration; see [Tailscale's macOS variants](https://tailscale.com/docs/concepts/macos-variants).
+The script doesn't enable Tailscale SSH, advertise routes, or configure an exit node.
+
+Other options:
+
+```sh
+bash bootstrap.sh --config-only        # no installation, shell change, or Tailscale
+bash bootstrap.sh --skip-shell         # retain the current login shell
+bash bootstrap.sh --skip-tailscale     # skip even if a key is supplied
+bash bootstrap.sh --skip-nvim-plugins  # download plugins when nvim first starts
+bash bootstrap.sh --help
+```
+
+Rerun after pulling repo updates to copy the new configs. Identical configs are
+left alone. Changed files/directories and symlinks are backed up under
+`~/.local/state/dotfiles/backups/<timestamp>.<suffix>/`, preserving paths relative
+to your home. Paths outside your home are stored under `external/`. Existing
+Neovim plugin caches and state are retained. To restore, copy a backed-up file to
+its original path; move the current directory aside first when restoring a
+directory. For example:
+
+```sh
+cp ~/.local/state/dotfiles/backups/<backup>/.zshrc ~/.zshrc
+```
+
+New installations use the upstream versions of packages, Bun, Oh My Zsh, and Node
+LTS. Existing Bun/Oh My Zsh installations are retained. Neovim and its plugins are
+pinned to the captured versions; use `NVIM_VERSION=v…` to choose another Neovim
+release. Package installs and downloads require internet access.
+
+Implementation references: [Neovim downloads](https://neovim.io/doc/install/),
+[Bun installer](https://bun.com/docs/installation),
+[Tailscale auth-key CLI](https://tailscale.com/docs/reference/tailscale-cli/up),
+[Tailscale Linux installation](https://tailscale.com/docs/install/linux), and
+[Homebrew Tailscale service](https://formulae.brew.sh/formula/tailscale).
+
+Run the isolated bootstrap checks with `python3 -m unittest discover -s tests -v`.
+They mock package installs and services; they don't install software on the host.

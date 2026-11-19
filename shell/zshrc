@@ -1,0 +1,23 @@
+source "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/env.zsh"
+
+export ZSH="${ZSH:-$HOME/.oh-my-zsh}"
+ZSH_THEME="amuse"
+plugins=(git)
+[[ -f "$ZSH/oh-my-zsh.sh" ]] && source "$ZSH/oh-my-zsh.sh"
+
+export NVM_DIR="$HOME/.nvm"
+[[ -s "$NVM_DIR/nvm.sh" ]] && source "$NVM_DIR/nvm.sh"
+[[ -s "$NVM_DIR/bash_completion" ]] && source "$NVM_DIR/bash_completion"
+[[ -s "$BUN_INSTALL/_bun" ]] && source "$BUN_INSTALL/_bun"
+if command -v rbenv >/dev/null 2>&1; then
+  eval "$(rbenv init - zsh)"
+fi
+
+alias vi=nvim
+alias taa='tmux attach-session'
+alias tdd='tmux detach'
+
+# Secrets and settings specific to this machine belong here, outside Git.
+if [[ -f "$HOME/.zshrc.local" ]]; then
+  source "$HOME/.zshrc.local"
+fi

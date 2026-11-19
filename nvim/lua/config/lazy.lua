@@ -6,10 +6,20 @@ if not (vim.uv or vim.loop).fs_stat(lazypath) then
     vim.api.nvim_echo({
       { "Failed to clone lazy.nvim:\n", "ErrorMsg" },
       { out, "WarningMsg" },
-      { "\nPress any key to exit..." },
+      { "\nCheck your network connection and retry." },
     }, true, {})
-    vim.fn.getchar()
     os.exit(1)
+  end
+  -- Bootstrap the plugin manager at the same revision as the captured setup.
+  local lockfile = vim.fn.stdpath("config") .. "/lazy-lock.json"
+  local lock = vim.json.decode(table.concat(vim.fn.readfile(lockfile), "\n"))
+  local revision = lock["lazy.nvim"] and lock["lazy.nvim"].commit
+  if revision then
+    local checkout = vim.fn.system({ "git", "-C", lazypath, "checkout", "--detach", revision })
+    if vim.v.shell_error ~= 0 then
+      vim.api.nvim_err_writeln("Failed to restore lazy.nvim: " .. checkout)
+      os.exit(1)
+    end
   end
 end
 vim.opt.rtp:prepend(lazypath)
@@ -18,6 +28,9 @@ require("lazy").setup({
   spec = {
     -- add LazyVim and import its plugins
     { "LazyVim/LazyVim", import = "lazyvim.plugins" },
+    -- import any extra modules
+    { import = "lazyvim.plugins.extras.lang.typescript" },
+    { import = "lazyvim.plugins.extras.lang.json" },
     -- import/override with your plugins
     { import = "plugins" },
   },
@@ -51,8 +64,3 @@ require("lazy").setup({
     },
   },
 })
-local builtin = require("telescope.builtin")
-vim.keymap.set("n", "<C-p>", builtin.find_files, {})
-vim.keymap.set("n", "<leader>fg", builtin.live_grep, {})
-vim.keymap.set("n", "<leader>fb", builtin.buffers, {})
-vim.keymap.set("n", "<leader>fh", builtin.help_tags, {})
