@@ -32,6 +32,10 @@ elif name == "git":
     if args and args[0] == "clone":
         shutil = __import__("shutil")
         shutil.copytree(os.environ["MOCK_REPO"], args[-1], ignore=shutil.ignore_patterns(".git", "__pycache__"))
+    elif len(args) > 2 and args[0] == "-C" and args[2] == "fetch":
+        sys.exit(int(os.environ.get("MOCK_OMZ_FETCH_EXIT", "0")))
+    elif len(args) > 2 and args[0] == "-C" and args[2] == "checkout":
+        pathlib.Path(args[1], "oh-my-zsh.sh").write_text("# mock\n")
     else:
         sys.exit(subprocess.call([os.environ["REAL_GIT"], *args]))
 elif name == "node":
@@ -107,7 +111,7 @@ class BootstrapTests(unittest.TestCase):
         self.driver.chmod(0o755)
         self.checkout = self.root / "checkout"
         self.checkout.mkdir()
-        for name in ["shell", "git", "tmux", "nvim"]:
+        for name in ["shell", "git", "tmux", "nvim", "wezterm", "btop", "neofetch", "supertree"]:
             shutil.copytree(REPO / name, self.checkout / name)
         os_release = self.root / "os-release"
         os_release.write_text('ID=ubuntu\nVERSION_ID="24.04"\n')
@@ -153,6 +157,11 @@ class BootstrapTests(unittest.TestCase):
         self.assertTrue((config / "lua/plugins/ui.lua").exists())
         self.assertFalse((config / "lua/plugins/telescope.lua").exists())
         self.assertFalse((config / ".git").exists())
+        self.assertEqual((self.home / ".wezterm.lua").read_bytes(), (REPO / "wezterm/wezterm.lua").read_bytes())
+        self.assertTrue((self.home / ".config/dotfiles/aliases.zsh").exists())
+        self.assertTrue((self.home / ".config/btop/btop.conf").exists())
+        self.assertTrue((self.home / ".config/neofetch/config.conf").exists())
+        self.assertTrue((self.home / ".config/supertree/supertree.conf").exists())
         self.run_bootstrap("--config-only")
         self.assertEqual((self.home / ".gitconfig").read_text().count("path ="), 1)
         self.assertFalse((self.home / ".local/state/dotfiles/backups").exists())
@@ -184,6 +193,9 @@ class BootstrapTests(unittest.TestCase):
         self.run_bootstrap("--config-only")
         self.assertTrue((self.home / "config/nvim/init.lua").exists())
         self.assertTrue((self.home / "zsh/.zshrc").exists())
+        self.assertTrue((self.home / "config/dotfiles/aliases.zsh").exists())
+        self.assertTrue((self.home / "config/btop/btop.conf").exists())
+        self.assertTrue((self.home / ".config/supertree/config").exists())
 
     def test_ubuntu_installs_dependencies_skips_tailscale_without_key(self):
         result = self.run_bootstrap("--yes")
@@ -205,6 +217,21 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse(self.commands("apt-get"))
         self.assertFalse(self.commands("chsh"))
         self.assertFalse(any("--headless" in c for c in self.commands("nvim")))
+
+    def test_oh_my_zsh_uses_captured_revision_and_keeps_existing_install(self):
+        self.run_bootstrap("--yes", "--skip-shell", "--skip-nvim-plugins")
+        revision = (REPO / "shell/oh-my-zsh.rev").read_text().strip()
+        self.assertTrue(any(c[2:] == ["fetch", "--depth=1", "origin", revision]
+                            for c in self.commands("git") if c[0] == "-C"))
+        self.log.write_text("")
+        self.run_bootstrap("--yes", "--skip-shell", "--skip-nvim-plugins")
+        self.assertFalse(any("fetch" in c for c in self.commands("git")))
+
+    def test_oh_my_zsh_fetch_failure_leaves_no_partial_install(self):
+        self.env["MOCK_OMZ_FETCH_EXIT"] = "1"
+        self.run_bootstrap("--yes", ok=False)
+        self.assertFalse((self.home / ".oh-my-zsh").exists())
+        self.assertFalse(list(self.root.glob("dotfiles.*")))
 
     def test_neovim_download_uses_detected_architecture(self):
         self.env["MOCK_NVIM_VERSION"] = "v0.9.0"

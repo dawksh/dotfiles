@@ -22,6 +22,9 @@ done
 unset tool_dir
 export CRE_INSTALL="$HOME/.cre"
 
+# The original .profile also loaded Rust's environment when available.
+[[ -f "$HOME/.cargo/env" ]] && source "$HOME/.cargo/env"
+
 if [[ $OSTYPE == darwin* && -n ${HOMEBREW_PREFIX:-} && -d "$HOMEBREW_PREFIX/opt/openjdk@17" ]]; then
   export JAVA_HOME="$HOMEBREW_PREFIX/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
   path=("$HOMEBREW_PREFIX/opt/openjdk@17/bin" $path)

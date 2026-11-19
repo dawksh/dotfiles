@@ -1,0 +1,9 @@
+# supertree user config — sourced as shell by st
+# built-ins: claude, codex, openrouter (OpenCode connected to OpenRouter)
+ST_HARNESS=codex
+ST_HARNESS_COMMAND='codex --dangerously-bypass-approvals-and-sandbox'
+ST_HARNESS_RESUME_COMMAND='codex --dangerously-bypass-approvals-and-sandbox  --resume'
+# Custom harness example:
+# ST_HARNESS=aider
+# ST_HARNESS_COMMAND='aider'
+# ST_HARNESS_RESUME_COMMAND='aider --resume'

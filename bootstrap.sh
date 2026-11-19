@@ -122,11 +122,11 @@ install_packages() {
   mkdir -p "$LOCAL_BIN"
   if [[ $PLATFORM == macos ]]; then
     ensure_brew
-    brew install git zsh tmux ripgrep fd fzf lazygit node python
+    brew install git zsh tmux ripgrep fd fzf lazygit node python btop
   else
     as_root env DEBIAN_FRONTEND=noninteractive apt-get update
     as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y \
-      ca-certificates curl git zsh tmux ripgrep fd-find fzf unzip \
+      ca-certificates curl git zsh tmux ripgrep fd-find fzf unzip btop \
       build-essential python3 python3-venv xz-utils
     if ! have fd && have fdfind; then
       ln -s "$(command -v fdfind)" "$LOCAL_BIN/fd"
@@ -202,14 +202,21 @@ copy_config() {
 }
 
 install_configs() {
-  log 'Copying shell, Git, tmux and Neovim configs'
+  log 'Copying shell, Git, tmux, terminal and Neovim configs'
   copy_config "$REPO_DIR/shell/env.zsh" "$CONFIG_DIR/dotfiles/env.zsh"
+  copy_config "$REPO_DIR/shell/aliases.zsh" "$CONFIG_DIR/dotfiles/aliases.zsh"
   copy_config "$REPO_DIR/shell/zprofile" "$ZSH_DOT_DIR/.zprofile"
   copy_config "$REPO_DIR/shell/zshrc" "$ZSH_DOT_DIR/.zshrc"
   copy_config "$REPO_DIR/tmux/tmux.conf" "$HOME/.tmux.conf"
   copy_config "$REPO_DIR/git/gitconfig" "$CONFIG_DIR/dotfiles/gitconfig"
   copy_config "$REPO_DIR/git/ignore" "$CONFIG_DIR/git/ignore"
   copy_config "$REPO_DIR/nvim" "$CONFIG_DIR/nvim"
+  copy_config "$REPO_DIR/wezterm/wezterm.lua" "$HOME/.wezterm.lua"
+  copy_config "$REPO_DIR/btop/btop.conf" "$CONFIG_DIR/btop/btop.conf"
+  copy_config "$REPO_DIR/neofetch/config.conf" "$CONFIG_DIR/neofetch/config.conf"
+  # st currently reads ~/.config even when XDG_CONFIG_HOME is customized.
+  copy_config "$REPO_DIR/supertree/config" "$HOME/.config/supertree/config"
+  copy_config "$REPO_DIR/supertree/supertree.conf" "$HOME/.config/supertree/supertree.conf"
 
   have git || die 'Git is needed to configure the global include'
   local include_path="$CONFIG_DIR/dotfiles/gitconfig"
@@ -279,9 +286,20 @@ install_neovim() {
 install_oh_my_zsh() {
   if [[ -f "$HOME/.oh-my-zsh/oh-my-zsh.sh" ]]; then return; fi
   [[ ! -e "$HOME/.oh-my-zsh" ]] || die "$HOME/.oh-my-zsh exists but is not a complete installation"
-  log 'Installing Oh My Zsh'
-  download https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh "$TEMP_DIR/ohmyzsh.sh"
-  ZSH="$HOME/.oh-my-zsh" CHSH=no RUNZSH=no KEEP_ZSHRC=yes sh "$TEMP_DIR/ohmyzsh.sh" --unattended
+  local revision staging="$TEMP_DIR/oh-my-zsh"
+  revision=$(cat "$REPO_DIR/shell/oh-my-zsh.rev")
+  [[ ${#revision} == 40 && $revision != *[!0-9a-f]* ]] || die 'Invalid Oh My Zsh revision'
+  log "Installing Oh My Zsh $revision (matching aliases, functions and theme)"
+  # Fetch the captured commit into a temporary checkout, leaving existing shell
+  # configs alone and avoiding an incomplete installation after a failed fetch.
+  (
+    umask 022
+    git init --quiet "$staging"
+    git -C "$staging" remote add origin https://github.com/ohmyzsh/ohmyzsh.git
+    git -C "$staging" fetch --depth=1 origin "$revision"
+    git -C "$staging" checkout --quiet -b master FETCH_HEAD
+  )
+  mv "$staging" "$HOME/.oh-my-zsh"
 }
 
 set_login_shell() {

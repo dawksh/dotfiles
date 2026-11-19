@@ -32,6 +32,7 @@ The script installs:
 - ripgrep, fd, fzf, lazygit, Node.js/npm, Python, and build tools for the editor.
   Ubuntu uses apt and official binary releases; macOS uses Homebrew and official
   installers. Ubuntu gets a current Node LTS binary if Node 22+ isn't installed.
+- btop with the source machine's layout and display settings.
 - Neovim **v0.11.3**, matching the source machine, and the plugin revisions in
   `nvim/lazy-lock.json`. It restores plugins in headless mode. Language servers,
   formatters, and parsers managed by Mason/Tree-sitter may finish installing when
@@ -41,20 +42,60 @@ It copies the following configs and changes the user's login shell to Zsh:
 
 | Source | Destination | Settings |
 | --- | --- | --- |
-| `shell/zshrc` | `~/.zshrc` | Oh My Zsh `amuse`, Git plugin, `vi`, `taa`, `tdd` aliases |
+| `shell/zshrc` | `~/.zshrc` | Oh My Zsh `amuse`, Git plugin, completions, history, key bindings |
+| `shell/aliases.zsh` | `~/.config/dotfiles/aliases.zsh` | Personal `vi`, `taa`, `tdd` aliases |
 | `shell/zprofile` | `~/.zprofile` | Portable Homebrew and PATH setup |
 | `shell/env.zsh` | `~/.config/dotfiles/env.zsh` | Bun/local binaries, Neovim as editor |
 | `git/gitconfig` | `~/.config/dotfiles/gitconfig` | Git identity: daksh / akshd@outlook.com |
 | `git/ignore` | `~/.config/git/ignore` | Ignore local Claude settings |
 | `tmux/tmux.conf` | `~/.tmux.conf` | Ctrl-A prefix, mouse, colors, pane/window bindings |
 | `nvim/` | `~/.config/nvim/` | LazyVim, Gruvbox, TypeScript/JSON, Pyright, hidden-file picker |
+| `wezterm/wezterm.lua` | `~/.wezterm.lua` | Framer colors, 14pt font, 120×28 window, Option-arrow word movement |
+| `btop/btop.conf` | `~/.config/btop/btop.conf` | Network/process/CPU/memory layout, colors, graphs |
+| `neofetch/config.conf` | `~/.config/neofetch/config.conf` | System information and appearance preferences |
+| `supertree/` | `~/.config/supertree/` | Codex harness preference, worktree/sidebar/window shortcuts |
 
 `XDG_CONFIG_HOME` and `ZDOTDIR` are respected. Git uses an include for the managed
 identity, preserving existing credential helpers and other settings. The ignore
 file uses Git's default XDG location; an existing `core.excludesFile` still takes
-precedence. Optional NVM, rbenv, Solana, OpenCode, CRE, OKC, and Java integrations
-are enabled only if installed. These tools and the local supertree integration
-are not installed by this repo.
+precedence. Optional NVM, rbenv, Cargo, Solana, OpenCode, CRE, OKC, and Java
+integrations are enabled only if installed. These tools, WezTerm, Neofetch,
+Supertree (`st`), and Codex are not installed by this repo. Their captured configs
+take effect when the corresponding programs are installed. WezTerm settings
+apply on the computer running WezTerm, including for SSH sessions.
+
+Supertree retains the source machine's Codex command, including its
+`--dangerously-bypass-approvals-and-sandbox` option. Edit
+`~/.config/supertree/config` to change that command. Its tmux shortcuts load only
+when `~/.local/bin/st` is executable. Supertree uses `~/.config/supertree` even
+with a custom `XDG_CONFIG_HOME`, matching the installed tool's default.
+
+All shell aliases and helper functions come from the same Oh My Zsh core and
+Git plugin as the source machine, plus `shell/aliases.zsh`. Fresh installations
+use the commit in `shell/oh-my-zsh.rev`; existing installations are retained.
+This also reproduces directory navigation, completion, Emacs key bindings,
+arrow-key history search, shared history, and the `amuse` prompt. Standard Oh My
+Zsh update prompts remain enabled, so accepting an update can change these
+defaults later. A few aliases adapt to the OS (for example, BSD vs GNU `ls`).
+
+Some familiar shortcuts:
+
+| Shortcut | Behavior |
+| --- | --- |
+| `vi` | Neovim |
+| `taa` / `tdd` | Attach to / detach from tmux |
+| `g`, `gst`, `gsb` | Git, status, short branch status |
+| `ga`, `gaa`, `gcmsg` | Stage files, stage all, commit with a message |
+| `gco`, `gcb`, `gsw` | Checkout, create branch, switch branch |
+| `gd`, `gds`, `glog` | Diff, staged diff, graph log |
+| `gl`, `gp`, `gpr` | Pull, push, pull with rebase |
+| `gsta`, `gstp`, `gwt` | Stash, pop stash, worktree |
+| `ll`, `la`, `l` | Directory listings |
+| `md`, `..`, `...`, `-`, `1`–`9` | Make directory, parent navigation, directory stack |
+
+Run `alias` for the complete alias list and `functions <name>` to inspect a
+helper such as `git_main_branch`. Shell history settings are retained (50,000
+entries in memory and 10,000 saved); command history itself stays on each machine.
 
 Add machine-specific settings/secrets to `~/.zshrc.local` or
 `~/.zprofile.local`; these are sourced last and aren't managed by the script.
@@ -106,10 +147,10 @@ directory. For example:
 cp ~/.local/state/dotfiles/backups/<backup>/.zshrc ~/.zshrc
 ```
 
-New installations use the upstream versions of packages, Bun, Oh My Zsh, and Node
-LTS. Existing Bun/Oh My Zsh installations are retained. Neovim and its plugins are
-pinned to the captured versions; use `NVIM_VERSION=v…` to choose another Neovim
-release. Package installs and downloads require internet access.
+New installations use the upstream versions of packages, Bun, and Node LTS.
+Existing Bun/Oh My Zsh installations are retained. Oh My Zsh, Neovim and its
+plugins start at the captured versions; use `NVIM_VERSION=v…` to choose another
+Neovim release. Package installs and downloads require internet access.
 
 Implementation references: [Neovim downloads](https://neovim.io/doc/install/),
 [Bun installer](https://bun.com/docs/installation),
