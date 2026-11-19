@@ -1,7 +1,7 @@
 # Dotfiles
 
-Bootstrap Daksh's terminal setup on Ubuntu or macOS, on x86_64 or ARM64. Configs
-were captured from the active machine, with personal absolute paths removed.
+Bootstrap Daksh's terminal setup on Debian, Ubuntu or macOS, on x86_64 or ARM64.
+Configs were captured from the active machine, with personal absolute paths removed.
 
 From a checkout:
 
@@ -17,21 +17,24 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/dawksh/dotfiles/main/boo
 
 The standalone command installs Git first, then clones the repo over HTTPS into
 `~/.local/share/dotfiles`. It never requires an SSH key. If that checkout already
-exists, run its `bootstrap.sh` instead. For Ubuntu images without curl, install it
-first: `sudo apt-get update && sudo apt-get install -y curl` (omit `sudo` as root).
+exists, run its `bootstrap.sh` instead. For Debian or Ubuntu images without curl,
+install it first: `sudo apt-get update && sudo apt-get install -y curl` (omit
+`sudo` as root).
 
-Run as the user whose home you want configured. Ubuntu supports root directly or
-a regular user with sudo access; macOS needs a regular admin user. Do not run the
-whole script with `sudo`. A sudo password may be needed. Use Ubuntu 22.04+ or a
-macOS version supported by Homebrew and Bun; fresh macOS installations may also
-need Apple's Command Line Tools installed through Homebrew's installer.
+Run as the user whose home you want configured. Debian and Ubuntu support root
+directly or a regular user with sudo access; macOS needs a regular admin user.
+Do not run the whole script with `sudo`. A sudo password may be needed. Use
+Debian 12+, Ubuntu 22.04+, or a macOS version supported by Homebrew and Bun;
+fresh macOS installations may also need Apple's Command Line Tools installed
+through Homebrew's installer.
 
 The script installs:
 
 - Git, Zsh, Bun, Oh My Zsh, Neovim, and tmux.
 - ripgrep, fd, fzf, lazygit, Node.js/npm, Python, and build tools for the editor.
-  Ubuntu uses apt and official binary releases; macOS uses Homebrew and official
-  installers. Ubuntu gets a current Node LTS binary if Node 22+ isn't installed.
+  Debian and Ubuntu use apt and official binary releases; macOS uses Homebrew and
+  official installers. Debian and Ubuntu get a current Node LTS binary if Node
+  22+ isn't installed.
 - btop with the source machine's layout and display settings.
 - Neovim **v0.11.3**, matching the source machine, and the plugin revisions in
   `nvim/lazy-lock.json`. It restores plugins in headless mode. Language servers,
@@ -119,10 +122,11 @@ bash bootstrap.sh --yes --tailscale-auth-key-file /secure/path/tailscale-key
 `TAILSCALE_AUTH_KEY` or `TAILSCALE_AUTH_KEY_FILE` can also be supplied by a secret
 manager. `--yes` skips Tailscale unless a key is supplied. A failed enrollment
 exits with an error and can be retried; configurations are already installed.
-Ubuntu needs a running systemd service manager and TUN support. macOS reuses an
-existing Tailscale desktop app when available; otherwise it installs Homebrew's
-CLI/daemon. This daemon differs from the native macOS app, including its DNS
-integration; see [Tailscale's macOS variants](https://tailscale.com/docs/concepts/macos-variants).
+Debian and Ubuntu need a running systemd service manager and TUN support for
+Tailscale. macOS reuses an existing Tailscale desktop app when available;
+otherwise it installs Homebrew's CLI/daemon. This daemon differs from the native
+macOS app, including its DNS integration; see
+[Tailscale's macOS variants](https://tailscale.com/docs/concepts/macos-variants).
 The script doesn't enable Tailscale SSH, advertise routes, or configure an exit node.
 
 Other options:

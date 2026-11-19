@@ -62,10 +62,12 @@ case "$(uname -s)" in
     [[ -r /etc/os-release ]] || die 'Cannot detect this Linux distribution'
     # shellcheck disable=SC1091
     . /etc/os-release
-    [[ ${ID:-} == ubuntu ]] || die 'Only Ubuntu and macOS are supported'
-    PLATFORM=ubuntu
+    case "${ID:-}" in
+      ubuntu|debian) PLATFORM=$ID ;;
+      *) die 'Only Debian, Ubuntu and macOS are supported' ;;
+    esac
     ;;
-  *) die 'Only Ubuntu and macOS are supported' ;;
+  *) die 'Only Debian, Ubuntu and macOS are supported' ;;
 esac
 case "$(uname -m)" in
   x86_64) ARCH=x86_64 ;;
@@ -244,7 +246,7 @@ install_bun() {
 }
 
 install_node() {
-  # Ubuntu LTS repositories can ship Node versions too old for Mason's LSPs.
+  # Debian and Ubuntu repositories can ship Node versions too old for Mason's LSPs.
   # Use the current official LTS binary when Node 22+ is not already available.
   if have node && node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)'; then return; fi
   log 'Installing Node.js LTS for Neovim language servers'
@@ -307,7 +309,7 @@ set_login_shell() {
   local shell_path current_shell account
   shell_path=$(command -v zsh)
   account=$(id -un)
-  if [[ $PLATFORM == ubuntu ]]; then
+  if [[ $PLATFORM != macos ]]; then
     current_shell=$(getent passwd "$account" | cut -d: -f7)
   else
     current_shell=$(dscl . -read "/Users/$account" UserShell | awk '{print $2}')
@@ -357,7 +359,7 @@ setup_tailscale() {
       download https://tailscale.com/install.sh "$TEMP_DIR/tailscale.sh"
       as_root sh "$TEMP_DIR/tailscale.sh"
     fi
-    have systemctl || die 'Tailscale requires a running systemd service manager on Ubuntu'
+    have systemctl || die 'Tailscale requires a running systemd service manager on Debian and Ubuntu'
     as_root systemctl enable --now tailscaled
   fi
   as_root "$(command -v tailscale)" up --auth-key="file:$TEMP_DIR/tailscale-auth-key" --timeout=60s
@@ -373,7 +375,7 @@ main() {
   install_configs
   if [[ $CONFIG_ONLY == 0 ]]; then
     install_bun
-    if [[ $PLATFORM == ubuntu ]]; then install_node; fi
+    if [[ $PLATFORM != macos ]]; then install_node; fi
     install_neovim
     install_oh_my_zsh
     if [[ $SKIP_NVIM_PLUGINS == 0 ]]; then

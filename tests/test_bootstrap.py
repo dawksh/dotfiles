@@ -20,7 +20,7 @@ with open(os.environ["MOCK_LOG"], "a") as log:
 if name == "uname":
     print(os.environ["MOCK_OS"] if args == ["-s"] else os.environ["MOCK_ARCH"])
 elif name == "id":
-    print("0" if args == ["-u"] and os.environ["MOCK_OS"] == "Linux" else
+    print(os.environ.get("MOCK_UID", "0") if args == ["-u"] and os.environ["MOCK_OS"] == "Linux" else
           "1000" if args == ["-u"] else "tester")
 elif name == "sudo":
     sys.exit(subprocess.call(args))
@@ -85,7 +85,7 @@ elif name == "curl":
                 tar.addfile(info, io.BytesIO(content))
     elif "neovim/releases/download" in url:
         archive = url.rsplit("/", 1)[1].removesuffix(".tar.gz")
-        content = ('#!/bin/sh\nprintf "NVIM v0.11.3\\n"\n').encode()
+        content = b'#!/bin/sh\nMOCK_NVIM_VERSION=v0.11.3 exec "$MOCK_BIN/nvim" "$@"\n'
         with tarfile.open(output, "w:gz") as tar:
             info = tarfile.TarInfo(archive + "/bin/nvim")
             info.size, info.mode = len(content), 0o755
@@ -113,14 +113,14 @@ class BootstrapTests(unittest.TestCase):
         self.checkout.mkdir()
         for name in ["shell", "git", "tmux", "nvim", "wezterm", "btop", "neofetch", "supertree"]:
             shutil.copytree(REPO / name, self.checkout / name)
-        os_release = self.root / "os-release"
-        os_release.write_text('ID=ubuntu\nVERSION_ID="24.04"\n')
+        self.os_release = self.root / "os-release"
+        self.os_release.write_text('ID=ubuntu\nVERSION_ID="24.04"\n')
         shells = self.root / "shells"
         shells.write_text("/bin/bash\n/bin/zsh\n")
         self.script = self.checkout / "bootstrap.sh"
         # Only redirect OS fixture files; all installation/control flow is real.
         self.script.write_text((REPO / "bootstrap.sh").read_text()
-                               .replace("/etc/os-release", str(os_release))
+                               .replace("/etc/os-release", str(self.os_release))
                                .replace("/etc/shells", str(shells))
                                .replace("/Applications/Tailscale.app/Contents/MacOS/Tailscale", str(self.root / "missing-tailscale-app")))
         self.env = {
@@ -209,6 +209,56 @@ class BootstrapTests(unittest.TestCase):
         self.assertTrue(self.commands("chsh"))
         self.assertIn(["--headless", '+lua require("config.bootstrap").restore()', "+qa"], self.commands("nvim"))
         self.assertFalse(self.commands("tailscale"))
+
+    def assert_debian_install(self, version, arch, binary_arch):
+        self.os_release.write_text(f'ID=debian\nVERSION_ID="{version}"\n')
+        self.env.update(MOCK_ARCH=arch, MOCK_OLD_NODE="1", MOCK_NVIM_VERSION="v0.9.0",
+                        TAILSCALE_AUTH_KEY="tskey-auth-debian", MOCK_EXPECT_KEY="tskey-auth-debian")
+        (self.bin / "lazygit").unlink()
+        result = self.run_bootstrap("--yes")
+        self.assertIn(f"Detected debian on {binary_arch}", result.stdout)
+        packages = self.commands("apt-get")
+        self.assertEqual(packages[0], ["update"])
+        for package in ["zsh", "tmux", "fd-find", "btop", "build-essential", "python3-venv"]:
+            self.assertIn(package, packages[1])
+        self.assertTrue((self.home / ".local/bin/fd").is_symlink())
+        self.assertTrue((self.home / ".local/bin/lazygit").is_file())
+        for name in ["node", "npm", "npx", "nvim"]:
+            self.assertTrue((self.home / ".local/bin" / name).is_symlink())
+        downloads = [" ".join(c) for c in self.commands("curl")]
+        node_arch = "x64" if binary_arch == "x86_64" else "arm64"
+        for archive in [f"node-v24.0.0-linux-{node_arch}.tar.xz",
+                        f"lazygit_0.62.2_Linux_{binary_arch}.tar.gz",
+                        f"nvim-linux-{binary_arch}.tar.gz"]:
+            self.assertTrue(any(archive in c for c in downloads), archive)
+        self.assertTrue((self.home / ".config/nvim/init.lua").exists())
+        self.assertTrue((self.home / ".oh-my-zsh/oh-my-zsh.sh").exists())
+        self.assertTrue((self.home / ".bun/bin/bun").exists())
+        self.assertTrue(self.commands("getent"))
+        self.assertTrue(self.commands("chsh"))
+        self.assertFalse(self.commands("dscl"))
+        self.assertFalse(self.commands("brew"))
+        self.assertIn(["--headless", '+lua require("config.bootstrap").restore()', "+qa"], self.commands("nvim"))
+        self.assertIn(["enable", "--now", "tailscaled"], self.commands("systemctl"))
+        self.assertEqual(self.commands("tailscale")[-1][0], "up")
+        self.assertNotIn(self.env["TAILSCALE_AUTH_KEY"], result.stdout + result.stderr + self.log.read_text())
+
+    def test_debian_12_arm64_full_bootstrap_as_root(self):
+        self.assert_debian_install("12", "aarch64", "arm64")
+        self.assertFalse(self.commands("sudo"))
+
+    def test_debian_13_x86_64_full_bootstrap_with_sudo(self):
+        self.env["MOCK_UID"] = "1000"
+        self.assert_debian_install("13", "x86_64", "x86_64")
+        self.assertTrue(any("apt-get" in c for c in self.commands("sudo")))
+
+    def test_debian_config_only_skips_installation(self):
+        self.os_release.write_text('ID=debian\nVERSION_ID="12"\n')
+        self.run_bootstrap("--config-only")
+        self.assertTrue((self.home / ".zshrc").exists())
+        self.assertTrue((self.home / ".config/nvim/init.lua").exists())
+        for name in ["apt-get", "brew", "curl", "chsh", "systemctl", "tailscale"]:
+            self.assertFalse(self.commands(name))
 
     def test_macos_uses_brew_and_skip_options(self):
         self.env.update(MOCK_OS="Darwin", MOCK_ARCH="x86_64")
@@ -310,6 +360,13 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(list(self.home.iterdir()), [])
         self.env.update(MOCK_OS="Darwin", MOCK_ARCH="riscv64")
         self.run_bootstrap("--config-only", ok=False)
+
+    def test_rejects_unsupported_linux_even_if_debian_related(self):
+        self.os_release.write_text('ID=linuxmint\nID_LIKE="ubuntu debian"\n')
+        result = self.run_bootstrap("--config-only", ok=False)
+        self.assertIn("Only Debian, Ubuntu and macOS are supported", result.stderr)
+        self.assertEqual(list(self.home.iterdir()), [])
+        self.assertFalse(self.commands("apt-get"))
 
     def test_rejects_sudo_invocation(self):
         self.env["SUDO_USER"] = "tester"
