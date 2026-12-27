@@ -15,7 +15,7 @@ the source Mac to capture changes.
   the repo’s pinned plugin installer and headless restore code.
 - Port shell settings into `shell/` and update `shell/oh-my-zsh.rev` from
   `git -C ~/.oh-my-zsh rev-parse HEAD`. Keep secrets and personal paths local.
-- Copy the two Rex Lua files and `~/.wezterm.lua`. Keep the conditional
+- Copy the Rex Lua files listed below and `~/.wezterm.lua`. Keep the conditional
   Supertree include in tmux so the config works without `st`.
 - Exclude Git and Supertree from Mac refreshes. Keep the btop and Neofetch
   defaults when the corresponding configs are absent.
@@ -73,7 +73,7 @@ It copies the following configs and changes the user's login shell to Zsh:
 | `tmux/tmux.conf` | `~/.tmux.conf` | Ctrl-A prefix, Option-Left/Right word movement, Shift-Enter, prefix then `\|` or `-` to split, prefix then `r` to reload |
 | `nvim/` | `~/.config/nvim/` | LazyVim, Rosé Pine Moon, Diffview, Claude Code, Markdown, TypeScript, JSON, project-local Biome |
 | `wezterm/wezterm.lua` | `~/.wezterm.lua` | Framer colors, 14pt font, 120×28 window, 95% opacity, hidden single-tab bar, Option-arrow word movement |
-| `rex/init.lua`, `rex/worktrees.lua` | `~/.config/rex/` | Git worktree actions, Ctrl-A then Tab or Shift-Tab switches tabs, Ctrl-A twice sends Ctrl-A, Option-H/J/K/L moves between panes |
+| `rex/init.lua`, `rex/worktrees.lua`, `rex/worktree_host.lua` | `~/.config/rex/` | Local and remote Git worktrees, Ctrl-A then Tab or Shift-Tab switches tabs, Ctrl-A twice sends Ctrl-A, Option-H/J/K/L moves between panes |
 | `btop/btop.conf` | `~/.config/btop/btop.conf` | Network/process/CPU/memory layout, colors, graphs |
 | `neofetch/config.conf` | `~/.config/neofetch/config.conf` | System information and appearance preferences |
 | `supertree/` | `~/.config/supertree/` | Codex harness preference, worktree/sidebar/window shortcuts |
@@ -137,7 +137,9 @@ when connecting to a server over SSH.
 
 ## Rex worktrees
 
-Open the Rex command palette and search for `worktree` to work with local repositories.
+Focus a session on the machine where you want to work, then search for
+`worktree` in the Rex command palette. Discovery, Git and new terminals
+use that machine. Files and credentials stay on their original host.
 
 - **Open Worktree…** lists checkouts for the focused terminal's repository.
   Choose **Switch repository…** to pick a repository or enter a path.
@@ -155,22 +157,36 @@ personal folders, and linked worktrees. To search different locations, set
 such as `$HOME/Code:/Volumes/Work`. **Enter repository path…** works for
 other locations.
 
-Each checkout gets a Rex session named `repo/branch` with Claude Code,
-Neovim and a login shell. Claude gets focus on first open. Use **Choose
+Each checkout gets a Rex session named `repo/branch`. Local sessions start
+Claude Code, Neovim and a shell. Remote sessions start only Claude Code
+and a shell. Claude gets focus on first open. Use **Choose
 Worktree Agent…** to switch to Codex (`codex --no-daemon`) or back to Claude.
 Both agents can stay open. Install the agents you use separately.
 
+For a VPS, first open a Rex session on the host. The remote host needs
+Git, Python 3, and the agent installed and signed in. Leave the session
+open when disconnecting or putting the laptop to sleep. Reconnect to the
+same host and select the same session to resume. Closing the agent pane,
+ending the session or restarting the VPS stops the running agent.
+
 | Shortcut | Action |
 | --- | --- |
-| Option-1, Option-2, Option-3 | Focus or start the selected agent, Neovim or shell |
+| Option-1 | Focus or start the selected agent |
+| Option-2 | Focus or start Neovim locally or the shell on a remote host |
+| Option-3 | Focus or start the shell on either host |
 | Option-H, Option-J, Option-K, Option-L | Focus the pane to the left, below, above or right, respectively |
 | Option-X | Close the focused pane |
-| Option-W | Switch between open worktrees across repositories, newest opened first. Keep the selected worktree's active tab. |
-| Option-V, Option-Shift-V | Split right or below and choose an agent, shell or Neovim |
+| Option-W | Show Mac and VPS worktrees by most recent use, with the current one last. Press Return to go back to the previous worktree. |
+| Option-V, Option-Shift-V | Split right or below and choose an agent or shell. Neovim is available locally. |
 | Cmd-Ctrl-W | Confirm closing the session while keeping the checkout on disk |
 
 Reopening selects the same session, even after a rename, and leaves its tabs
 alone. A closed session starts fresh programs the next time you open it.
+The picker tracks worktree opens, switches and tab shortcuts. Repeating
+Option-W then Return toggles between two worktrees.
+Rex for Mac resolves queued Go to Session actions locally. To reach a VPS
+worktree, the picker steps through sessions in sidebar order, counting
+ordinary sessions along the way. The picker assumes the Mac is listed first.
 Session IDs and pane assignments stay under
 `${XDG_STATE_HOME:-~/.local/state}/rex/worktrees/`.
 
@@ -180,7 +196,7 @@ hooks, dependency linking and environment file copies. Close programs in a
 checkout before removing it with your usual Git tools.
 
 Run `rex config check rex/init.lua` to check the source files. Bootstrap copies
-`init.lua` and `worktrees.lua` individually, preserving other Rex files.
+`init.lua`, `worktrees.lua` and `worktree_host.lua` individually, preserving other Rex files.
 Use `rex config reload` after installing changes. If you set `REX_CONFIG`,
 Rex reads that file instead. The worktree tests run when Rex is installed.
 They use a temporary home, a private Rex server and test Git repositories.

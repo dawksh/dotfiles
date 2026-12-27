@@ -14,16 +14,20 @@ REX = shutil.which("rex") or "/Applications/Rex.app/Contents/Helpers/Rex Server.
 # Drive prompts without a GUI. Keep Rex's actual session API, substituting sleep
 # for the interactive programs so these tests never launch an agent or editor.
 DRIVER = r'''
-local answers, result, focused
-rex.block.call = function(_, method)
+local answers, result, focused, focus_id
+local original_block_call = rex.block.call
+rex.block.call = function(kind, method, opts)
+  if not focused or opts.block_id ~= focus_id then return original_block_call(kind, method, opts) end
   assert(method == "process")
   return { foreground = { cwd = focused } }
 end
 local function prompt(options)
+  if options.title == "Split right" then result.programs = options.items end
   if options.title == "Choose repository" then result.repositories = options.items end
   if options.title == "Switch Worktree" then result.worktrees = options.items end
   local answer = table.remove(answers, 1)
   if not answer then return nil, "cancelled" end
+  if answer == "press Return" then return options.items[1].id end
   if answer == "remove fixture" then
     local path = os.getenv("HOME") .. "/stale"
     assert(os.rename(path, path .. ".moved"))
@@ -37,11 +41,50 @@ local function prompt(options)
 end
 rex.ui.pick, rex.ui.input = prompt, prompt
 rex.client.queue = function(name, args)
-  assert(name == "session.select")
-  result.selection = args
+  if name == "session.select" then
+    result.selection = args
+    return
+  end
+  if result.navigation then
+    -- The Mac rejects remote IDs in a queued session.select.
+    assert(name == "client.tab.goto" or name == "session.next" or name == "session.previous", name)
+    table.insert(result.navigation, { name, args and args.index })
+    return
+  end
+  error("Unexpected action " .. name)
 end
 local call = rex.call
+local exec = rex.exec
+local local_id, remote_focus
+-- Present the first session as local and all later ones as a second server.
+local function sessions(remote)
+  local all = call("session.list").sessions
+  local entries = {}
+  for _, s in ipairs(all) do
+    if (s.session_id ~= local_id) == remote then entries[#entries + 1] = s end
+  end
+  return { sessions = entries }
+end
+rex.exec = function(argv, opts)
+  if local_id and argv[2] == "--autostart=false" then
+    return { ok = true, stdout = rex.json.encode(sessions(false)) }
+  end
+  return exec(argv, opts)
+end
+rex.servers = function() return local_id and { "test-vps" } or {} end
+rex.server = function(label)
+  assert(label == "test-vps")
+  return { call = function(method) assert(method == "session.list"); return sessions(true) end }
+end
 rex.call = function(method, args)
+  if local_id and method == "session.list" then return sessions(remote_focus) end
+  if method == "session.new_block" then
+    -- macOS login resets HOME to the account home. Keep discovery in the fixture.
+    local cmd = args.options.command
+    table.insert(cmd, 1, "REX_REPO_ROOTS=")
+    table.insert(cmd, 1, "HOME=" .. os.getenv("HOME"))
+    table.insert(cmd, 1, "/usr/bin/env")
+  end
   if method == "session.create" or method == "session.new_window" or method == "session.new_split" then
     result.tabs = {}
     for i, window in ipairs(args.initial_windows or { args }) do
@@ -55,10 +98,15 @@ end
 local register = rex.action
 rex.action = function(action)
   local run = action.run
-  action.args = { answers = "array", focused = "string?" }
+  action.args = { answers = "array", focused = "string?", remote = "boolean?", local_id = "string?" }
   action.run = function(ctx, args)
-    answers, result, focused = args.answers, {}, args.focused
+    answers, result, focused, focus_id = args.answers, {}, args.focused, ctx.block_id
     if ctx.origin == "key" then ctx.client_id = "test-client" end
+    local_id, remote_focus = args.local_id, args.remote
+    if local_id then
+      ctx.server, ctx.client_id = args.remote and "test-vps" or nil, "test-client"
+      result.navigation = {}
+    end
     run(ctx)
     return result
   end
@@ -82,6 +130,7 @@ class WorktreeTests(unittest.TestCase):
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "base", "--allow-empty")
         config = self.home / "init.lua"
         shutil.copy(REPO / "rex/worktrees.lua", self.home)
+        shutil.copy(REPO / "rex/worktree_host.lua", self.home)
         config.write_text(DRIVER + (REPO / "rex/init.lua").read_text())
         socket = self.home / "server.sock"
         address = "unix://" + str(socket)
@@ -139,7 +188,8 @@ class WorktreeTests(unittest.TestCase):
         feature = self.choose("new", "feature", "main")["selection"]["session_id"]
         other = self.home / "other"
         self.git("clone", "-q", str(self.repo), str(other))
-        self.rex("do", "worktrees", "--args", json.dumps({"answers": ["other", "main"]}), "--json")
+        other_id = self.rex("do", "worktrees", "--args", json.dumps({"answers": ["other", "main"]}),
+                            "--json")["selection"]["session_id"]
         self.rex("new", "ordinary", "--", "/bin/sleep", "120")
         self.rex("session", "rename", feature, "renamed")
         keymap = self.rex("keymap", "--json")
@@ -148,7 +198,7 @@ class WorktreeTests(unittest.TestCase):
         def switch(*answers):
             return self.rex("do", action, "--args", json.dumps({"answers": answers}), "--json")
 
-        result = switch(str(self.repo))
+        result = switch(main)
         self.assertEqual([w["title"] for w in result["worktrees"]],
                          ["other/main", self.repo.name + "/feature", self.repo.name + "/main"])
         self.assertEqual(result["selection"], {"session_id": main})
@@ -156,7 +206,27 @@ class WorktreeTests(unittest.TestCase):
         self.rex("kill", feature)
         cancelled = switch()
         self.assertNotIn("selection", cancelled)
-        self.assertEqual([w["id"] for w in cancelled["worktrees"]], [str(other), str(self.repo)])
+        self.assertEqual([w["id"] for w in cancelled["worktrees"]], [main, other_id])
+
+    def test_return_toggles_between_recent_worktrees(self):
+        main = self.choose("main")["selection"]["session_id"]
+        feature = self.choose("new", "feature", "main")["selection"]["session_id"]
+        other = self.choose("new", "other", "main")["selection"]["session_id"]
+
+        def switch(current, *answers):
+            return self.rex("do", "worktree_switch", "-s", current, "--origin", "key",
+                            "--args", json.dumps({"answers": list(answers)}), "--json")
+
+        # Start from an older worktree as if it was clicked in the sidebar.
+        self.assertEqual(switch(main, feature)["selection"]["session_id"], feature)
+        for current, previous in [(feature, main), (main, feature), (feature, main)]:
+            cancelled = switch(current)
+            self.assertNotIn("selection", cancelled)
+            result = switch(current, "press Return")
+            self.assertEqual(result["worktrees"], cancelled["worktrees"])
+            self.assertEqual([w["id"] for w in result["worktrees"]], [previous, other, current])
+            self.assertEqual(result["worktrees"][-1]["detail"], "Current")
+            self.assertEqual(result["selection"], {"session_id": previous})
 
     def test_agent_picker_keeps_editor_and_shell_and_reuses_agent(self):
         session = self.choose("main")["selection"]["session_id"]
@@ -220,6 +290,62 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual(opened["tabs"][0]["dir"], str(api))
         self.assertEqual([r["title"] for r in opened["repositories"] if r["id"] != "path"],
                          ["api", "personal", self.repo.name])
+
+    def test_remote_worktree_keeps_agent_and_shell_on_its_host(self):
+        # Use the private server for the remote transport, including real unplaced
+        # blocks. A local session with the same path must keep its own index.
+        local = self.choose("main")["selection"]["session_id"]
+        binaries = self.home / ".local/bin"
+        binaries.mkdir(parents=True)
+        for name in ("claude", "codex"):
+            (binaries / name).symlink_to("/bin/sleep")
+
+        def remote(sid, action, *answers):
+            args = json.dumps({"remote": sid != local, "local_id": local, "answers": list(answers),
+                               "focused": str(self.home if sid == base else self.repo)})
+            return self.rex("do", action, "-s", sid, "--args", args, "--json")
+
+        base = self.rex("new", "test-vps", "-c", str(self.home), "--json", "--", "/bin/sleep", "120")["session_id"]
+        first = remote(base, "worktrees", self.repo.name, "main")
+        sid = self.rex("ls", "--json")["sessions"][-1]["session_id"]
+        self.assertEqual(first["navigation"], [["session.next"], ["client.tab.goto", 1]])
+        self.assertNotEqual(sid, local)
+        self.assertEqual(first["tabs"], [{"dir": str(self.repo), "command": [str(binaries / "claude")]},
+                                         {"dir": str(self.repo)}])
+        self.assertEqual(self.choose("main")["selection"]["session_id"], local)
+        self.assertFalse(remote(sid, "worktrees", "main")["navigation"])
+        current = remote(sid, "worktree_switch", sid)
+        self.assertFalse(current["navigation"])
+        self.assertNotIn("selection", current)
+        self.assertEqual([w["id"] for w in current["worktrees"]], [local, sid])
+        self.assertEqual([w["subtitle"].split(" · ")[0] for w in current["worktrees"]], ["Local", "test-vps"])
+        self.assertEqual(remote(sid, "worktree_switch", "press Return")["selection"], {"session_id": local})
+        cross = remote(local, "worktree_switch", "press Return")
+        self.assertEqual([w["id"] for w in cross["worktrees"]], [sid, local])
+        self.assertEqual(cross["navigation"], [["session.next"], ["session.next"]])
+        self.assertNotIn("selection", cross)
+        for action in ("worktree_editor", "worktree_shell", "worktree_agent"):
+            result = remote(sid, action)
+            self.assertEqual(result["navigation"], [["client.tab.goto", 1 if action == "worktree_agent" else 2]])
+            view = self.rex("session", "inspect", sid, "--json")
+            self.assertEqual([w["label"] for w in view["windows"]], ["Claude", "Shell"])
+            self.assertEqual(view["active_window_id"], view["windows"][int(action != "worktree_agent")]["window_id"])
+        split = remote(sid, "worktree_split_right", "Codex")
+        self.assertEqual([p["title"] for p in split["programs"]], ["Codex", "Claude", "Shell"])
+        self.assertEqual(split["tabs"][0]["command"], [str(binaries / "codex"), "--no-daemon"])
+        self.rex("new", "ordinary", "--", "/bin/sleep", "120")
+        created = remote(sid, "worktree_new", "feature/vps", "main")
+        self.assertEqual(created["navigation"], [["session.next"], ["session.next"], ["client.tab.goto", 1]])
+        other = self.rex("ls", "--json")["sessions"][-1]["session_id"]
+        self.assertEqual(remote(other, "worktree_switch", sid)["navigation"],
+                         [["session.previous"], ["session.previous"]])
+        self.assertEqual(remote(sid, "worktrees", "feature/vps")["navigation"],
+                         [["session.next"], ["session.next"]])
+        path = Path(created["tabs"][0]["dir"])
+        self.assertTrue(path.is_relative_to(self.home / "projects/.worktrees"))
+        self.assertEqual(self.git("-C", str(path), "branch", "--show-current"), "feature/vps")
+        self.assertEqual(len(created["tabs"]), 2)
+        self.assertEqual(len(self.rex("block", "ls", "-s", sid, "--json")["blocks"]), 3)
 
     def test_existing_branch_detached_checkout_and_repository_picker(self):
         self.git("branch", "review")

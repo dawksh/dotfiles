@@ -1,10 +1,10 @@
--- One Rex session per local Git checkout. Tabs are identified by pane ID, not position.
+-- Git and terminals follow the focused host. The Mac keeps the picker index.
+local workspace_host = require("worktree_host")
 local home = os.getenv("HOME")
-local projects = home .. "/projects"
 local state = (os.getenv("XDG_STATE_HOME") or home .. "/.local/state") .. "/rex/worktrees"
 
-local function run(argv, opts)
-  local result, err = rex.exec(argv, opts)
+local function run(exec, argv, opts)
+  local result, err = exec(argv, opts)
   if not result then error(err, 0) end
   if not result.ok then
     error(result.stderr ~= "" and result.stderr or (argv[1] .. " failed"), 0)
@@ -12,8 +12,8 @@ local function run(argv, opts)
   return result.stdout
 end
 
-local function git(dir, ...)
-  return run({ "git", "-C", dir, ... })
+local function git(host, dir, ...)
+  return run(host.exec, { "git", "-C", dir, ... })
 end
 
 local function call(method, args)
@@ -33,7 +33,7 @@ local function basename(path)
 end
 
 local function digest(text)
-  return run({ "git", "hash-object", "--stdin" }, { stdin = text, cwd = home }):match("^%x+")
+  return run(rex.exec, { "git", "hash-object", "--stdin" }, { stdin = text, cwd = home }):match("^%x+")
 end
 
 local function folder(name, identity)
@@ -42,34 +42,34 @@ local function folder(name, identity)
 end
 
 -- A pane can be on a different machine from the server running this config.
-local function current_repo(ctx)
-  if ctx.server then error("Open Worktrees from a local Rex session.", 0) end
+local function current_repo(ctx, host)
   if not ctx.block_id then return end
-  local host = call("server.status").host_id
+  local host_id = host.id or call("server.status").host_id
   local blocks = call("session.list_blocks", { session_id = ctx.session_id }).blocks
   for _, block in ipairs(blocks) do
-    if block.block_id == ctx.block_id and block.host_id ~= host then
-      error("Open Worktrees from a local terminal.", 0)
+    if block.block_id == ctx.block_id and block.host_id ~= host_id then
+      error("Select a terminal on the session’s own host.", 0)
     end
   end
   local process = rex.block.call("com.superlogical.terminal", "process", { block_id = ctx.block_id })
   local cwd = process and process.foreground and process.foreground.cwd
   if cwd then
-    local result = rex.exec({ "git", "-C", cwd, "rev-parse", "--show-toplevel" })
+    local result = host.exec({ "git", "-C", cwd, "rev-parse", "--show-toplevel" })
     if result and result.ok then return (result.stdout:gsub("\n$", "")) end
   end
 end
 
 -- Match ~/repo, ~/group/repo and ~/code/org/repo without scanning an entire
 -- home directory. A linked worktree has a .git file, not a .git directory.
-local function repositories()
+local function repositories(host)
+  local home = host.home
   local items, seen = {}, {}
-  local roots = os.getenv("REX_REPO_ROOTS") or ""
+  local roots = host.roots
   if roots == "" then roots = home end
   for root in roots:gmatch("[^:]+") do
     root = root:gsub("^~/", function() return home .. "/" end)
     if root:sub(1, 1) == "/" then
-      local found = rex.exec({
+      local found = host.exec({
         "find", "-H", root, "-mindepth", "1", "-maxdepth", "4",
         "(", "-name", ".git", "-type", "d", "-print0", "-prune", ")", "-o",
         "(", "-name", ".*", "-o", "-name", "node_modules", "-o", "-name", "vendor",
@@ -93,8 +93,9 @@ local function repositories()
   return items
 end
 
-local function choose_repo()
-  local items = repositories()
+local function choose_repo(host)
+  local home = host.home
+  local items = repositories(host)
   items[#items + 1] = { id = "path", title = "Enter repository path…" }
   local dir = ask(rex.ui.pick, { title = "Choose repository", items = items })
   if dir ~= "path" then return dir end
@@ -106,9 +107,9 @@ local function choose_repo()
   return dir
 end
 
-local function worktrees(repo)
+local function worktrees(host, repo)
   local trees = {}
-  for record in git(repo, "worktree", "list", "--porcelain", "-z"):gmatch("(.-)%z%z") do
+  for record in git(host, repo, "worktree", "list", "--porcelain", "-z"):gmatch("(.-)%z%z") do
     local path = record:match("^worktree ([^%z]+)")
     local branch = record:match("%zbranch refs/heads/([^%z]+)")
     local head = record:match("%zHEAD (%x+)")
@@ -121,17 +122,20 @@ local function worktrees(repo)
 end
 
 local agents = { Claude = true, Codex = true }
-local function executable(name)
+local function executable(host, name)
+  if host.remote then
+    return host.programs[name] or error(name .. " is not installed on the selected host.", 0)
+  end
   local path = home .. "/.local/bin/" .. name
   local found = rex.exec({ "test", "-x", path })
   return found and found.ok and path or name
 end
 
-local function tab(dir, label)
+local function tab(host, dir, label)
   local command
-  if label == "Claude" then command = { executable("claude") }
-  elseif label == "Codex" then command = { executable("codex"), "--no-daemon" }
-  elseif label == "Neovim" then command = { "nvim" }
+  if label == "Claude" then command = { executable(host, "claude") }
+  elseif label == "Codex" then command = { executable(host, "codex"), "--no-daemon" }
+  elseif label == "Neovim" and not host.remote then command = { "nvim" }
   elseif label ~= "Shell" then error("Unknown program", 0) end
   return {
     window_label = label,
@@ -177,25 +181,75 @@ local function load_slots(id, info)
   save_session(id, info)
 end
 
-local function check_directory(info)
-  if digest(run({ "ls", "-di", info.dir })) ~= info.key
-      or git(info.dir, "rev-parse", "--show-toplevel") ~= info.dir .. "\n" then
+local function checkout_key(host, dir)
+  local identity = run(host.exec, { "ls", "-di", dir })
+  return digest(host.remote and (host.id .. "\n" .. identity) or identity)
+end
+
+local function check_directory(host, info)
+  if host.id ~= info.host_id or checkout_key(host, info.dir) ~= info.key
+      or git(host, info.dir, "rev-parse", "--show-toplevel") ~= info.dir .. "\n" then
     error("Checkout changed. Reopen it from Open Worktree.", 0)
   end
 end
 
-local function open_tree(main, tree)
+-- The Mac resolves queued session.select IDs on the local server. Use the
+-- sidebar order for remote destinations, counting ordinary sessions too.
+local function step_sessions(sessions, source, target)
+  local from, to
+  for i, s in ipairs(sessions) do
+    if s.session_id == source then from = i end
+    if s.session_id == target then to = i end
+  end
+  if not from or not to then error("Session closed. Reopen the worktree picker.", 0) end
+  local action = to > from and "session.next" or "session.previous"
+  for _ = 1, math.abs(to - from) do rex.client.queue(action) end
+end
+
+local function select_session(host, id, window)
+  if not host.remote then
+    return rex.client.queue("session.select", { session_id = id, window_id = window })
+  end
+  if id ~= host.session_id then
+    step_sessions(call("session.list").sessions or {}, host.session_id, id)
+    -- Only brand-new sessions request a tab here. The agent is first and
+    -- the new session cannot be inspected until the client attaches.
+    if window then rex.client.queue("client.tab.goto", { index = 1 }) end
+    return
+  end
+  if window then
+    -- A restored or moved pane need not be at its original tab number.
+    for index, tab in ipairs(call("session.view", { session_id = id }).windows) do
+      if tab.window_id == window then
+        return rex.client.queue("client.tab.goto", { index = index })
+      end
+    end
+    error("The selected tab was closed.", 0)
+  end
+end
+
+-- The checkout index doubles as the recency list. Record both ends so the
+-- worktree we just left comes first even if we reached it from the sidebar.
+local function mark_recent(id)
+  if not id then return end
+  local ok, info = pcall(read_session, id)
+  if ok and info and info.key and info.key:match("^%x+$") then
+    rex.exec({ "touch", "-c", state .. "/" .. info.key })
+  end
+end
+
+local function open_tree(host, main, tree)
   local dir = tree.path
-  local common = git(main, "rev-parse", "--path-format=absolute", "--git-common-dir")
+  local common = git(host, main, "rev-parse", "--path-format=absolute", "--git-common-dir")
   -- Rex falls back to HOME for missing directories. Recheck after the picker.
-  if git(dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+  if git(host, dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
       ~= dir .. "\n" .. common then
     error("Checkout changed. Reopen the worktree picker.", 0)
   end
 
   -- A label can change. Include the directory inode in case a path gets reused.
-  local key = digest(run({ "ls", "-di", dir }))
-  run({ "mkdir", "-p", state })
+  local key = checkout_key(host, dir)
+  run(rex.exec, { "mkdir", "-p", state })
   local file = state .. "/" .. key
   local saved = io.open(file, "r")
   local previous
@@ -205,9 +259,11 @@ local function open_tree(main, tree)
     for _, session in ipairs(call("session.list").sessions or {}) do
       if session.session_id == previous then
         if not read_session(previous) then
-          save_session(previous, { dir = dir, key = key })
+          save_session(previous, { dir = dir, host_id = host.id, key = key })
         end
-        rex.client.queue("session.select", { session_id = previous })
+        select_session(host, previous)
+        mark_recent(host.session_id)
+        mark_recent(previous)
         return
       end
     end
@@ -215,65 +271,63 @@ local function open_tree(main, tree)
 
   local label = basename(main) .. "/" .. tree.title
   if #label > 128 then label = folder(basename(main), main) .. "/" .. folder(tree.title, dir) end
+  local names = host.remote and { "Claude", "Shell" } or { "Claude", "Neovim", "Shell" }
+  local tabs = {}
+  for i, name in ipairs(names) do tabs[i] = tab(host, dir, name) end
   local created = call("session.create", {
     label = label,
     idempotency_key = key .. (previous or ""),
-    initial_windows = {
-      tab(dir, "Claude"),
-      tab(dir, "Neovim"),
-      tab(dir, "Shell"),
-    },
+    initial_windows = tabs,
   })
+  mark_recent(host.session_id)
   local output = assert(io.open(file, "w"))
   assert(output:write(created.session_id, "\n"))
   assert(output:close())
   local windows = created.initial_windows
-  save_session(created.session_id, { dir = dir, key = key, slots = {
-    Claude = windows[1].block_ids[1], Neovim = windows[2].block_ids[1], Shell = windows[3].block_ids[1],
-  } })
-  rex.client.queue("session.select", {
-    session_id = created.session_id,
-    window_id = created.initial_windows[1].window_id,
-  })
+  local slots = {}
+  for i, name in ipairs(names) do slots[name] = windows[i].block_ids[1] end
+  save_session(created.session_id, { dir = dir, host_id = host.id, key = key, slots = slots })
+  select_session(host, created.session_id, windows[1].window_id)
 end
 
-local function create_tree(repo, trees)
+local function create_tree(host, repo, trees)
   local main = trees[1].path
   local branch = ask(rex.ui.input, { title = "New worktree in " .. basename(main), placeholder = "Branch name" })
   if not branch then return end
-  if git(repo, "check-ref-format", "--branch", branch) ~= branch .. "\n" then
+  if git(host, repo, "check-ref-format", "--branch", branch) ~= branch .. "\n" then
     error("Enter a literal branch name.", 0)
   end
   for _, tree in ipairs(trees) do
-    if tree.branch == branch then return open_tree(main, tree) end
+    if tree.branch == branch then return open_tree(host, main, tree) end
   end
 
   local bases = { { id = "HEAD", title = "Current commit", icon = "branch" } }
   local existing = false
-  for name in git(repo, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads"):gmatch("[^\n]+") do
+  for name in git(host, repo, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads"):gmatch("[^\n]+") do
     if name == branch then existing = true end
     bases[#bases + 1] = { id = "refs/heads/" .. name, title = name, icon = "branch" }
   end
-  local dir = projects .. "/.worktrees/" .. folder(basename(main), main) .. "/" .. folder(branch, branch)
+  local dir = host.home .. "/projects/.worktrees/" .. folder(basename(main), main) .. "/" .. folder(branch, branch)
   if existing then
-    git(repo, "worktree", "add", "--", dir, branch)
+    git(host, repo, "worktree", "add", "--", dir, branch)
   else
     local base = ask(rex.ui.pick, { title = "Create " .. branch .. " from…", items = bases })
     if not base then return end
-    git(repo, "worktree", "add", "-b", branch, "--", dir, base)
+    git(host, repo, "worktree", "add", "-b", branch, "--", dir, base)
   end
   -- Use Git's canonical path, including when ~/projects is a symlink.
-  for _, tree in ipairs(worktrees(repo)) do
-    if tree.branch == branch then return open_tree(main, tree) end
+  for _, tree in ipairs(worktrees(host, repo)) do
+    if tree.branch == branch then return open_tree(host, main, tree) end
   end
   error("Could not find the new checkout. Reopen the worktree picker.", 0)
 end
 
 local function open_picker(ctx, create)
-  local repo = current_repo(ctx) or choose_repo()
+  local host = workspace_host(ctx)
+  local repo = current_repo(ctx, host) or choose_repo(host)
   while repo do
-    local trees = worktrees(repo)
-    if create then return create_tree(repo, trees) end
+    local trees = worktrees(host, repo)
+    if create then return create_tree(host, repo, trees) end
 
     local items = {}
     for _, tree in ipairs(trees) do
@@ -283,11 +337,11 @@ local function open_picker(ctx, create)
     items[#items + 1] = { id = "repo", title = "Switch repository…", icon = "folder" }
     local choice = ask(rex.ui.pick, { title = basename(trees[1].path) .. " worktrees", items = items })
     if not choice then return end
-    if choice == "new" then return create_tree(repo, trees) end
+    if choice == "new" then return create_tree(host, repo, trees) end
     for _, tree in ipairs(trees) do
-      if choice == tree.path then return open_tree(trees[1].path, tree) end
+      if choice == tree.path then return open_tree(host, trees[1].path, tree) end
     end
-    repo = choose_repo()
+    repo = choose_repo(host)
   end
 end
 
@@ -307,27 +361,29 @@ local function process(id)
 end
 
 -- The first choice on a split is the other agent. A fresh worktree starts with Claude.
-local function choose(title, complement, include_tools)
+local function choose(title, complement, include_tools, remote)
   local items = {}
   local function add(name) items[#items + 1] = { id = name, title = name } end
   if complement then add("Codex"); add("Claude")
   else add("Claude"); add("Codex") end
-  if include_tools then add("Shell"); add("Neovim") end
+  if include_tools then add("Shell") end
+  if include_tools and not remote then add("Neovim") end
   return ask(rex.ui.pick, { title = title, items = items })
 end
 
-local function local_pane(ctx)
-  if ctx.server or not ctx.block_id then return end
-  local host = call("server.status").host_id
+local function session_pane(ctx, host)
+  if not ctx.block_id then return end
+  local host_id = host.id or call("server.status").host_id
   for _, b in ipairs(call("session.list_blocks", { session_id = ctx.session_id }).blocks) do
-    if b.block_id == ctx.block_id and b.host_id == host and b.creator_name == "com.superlogical.terminal" then
+    if b.block_id == ctx.block_id and b.host_id == host_id and b.creator_name == "com.superlogical.terminal" then
       return b, process(b.block_id)
     end
   end
 end
 
 local function split(ctx, down)
-  local b, p = local_pane(ctx)
+  local host = workspace_host(ctx)
+  local b, p = session_pane(ctx, host)
   if not b then
     return rex.client.queue("pane.split", { direction = down and "down" or "right" })
   end
@@ -335,36 +391,41 @@ local function split(ctx, down)
   if info then load_slots(ctx.session_id, info) end
   local fg = p and p.foreground
   local dir = info and info.dir or (fg and fg.cwd)
-  if not dir then error("No local working directory for this pane.", 0) end
+  if not dir then error("No working directory for this pane.", 0) end
   local program = fg and (fg.invoked_path or fg.path or fg.name) or ""
   local claude = b.label == "Claude" or (info and info.slots.Claude == ctx.block_id)
       or program:lower():find("claude", 1, true)
-  local name = choose(down and "Split below" or "Split right", claude, true)
+  local name = choose(down and "Split below" or "Split right", claude, true, host.remote)
   if not name then return end
-  if info then check_directory(info) end
+  if info then check_directory(host, info) end
   call("session.new_split", {
     session_id = ctx.session_id, anchor_id = ctx.block_id,
     direction = down and "vertical" or "horizontal", side = "after",
-    layout = tab(dir, name).layout, focus = true,
+    layout = tab(host, dir, name).layout, focus = true,
   })
 end
 
 local function show_slot(ctx, number, pick)
   local id = ctx.session_id
-  local info = not ctx.server and read_session(id)
+  local host = workspace_host(ctx)
+  local info = read_session(id)
+  if info and info.host_id ~= host.id then error("This worktree belongs to another host.", 0) end
   if not info then
     if not pick then return rex.client.queue("client.tab.goto", { index = number }) end
-    local _, p = local_pane(ctx)
-    if not p or not p.foreground then error("Choose a local terminal first.", 0) end
+    local _, p = session_pane(ctx, host)
+    if not p or not p.foreground then error("Choose a terminal on this host first.", 0) end
     local name = choose("Open agent")
     if not name then return end
-    local args = tab(p.foreground.cwd, name)
+    local args = tab(host, p.foreground.cwd, name)
     args.session_id = id
     call("session.new_window", args)
     return
   end
   load_slots(id, info)
-  local name = ({ info.agent or "Claude", "Neovim", "Shell" })[number]
+  -- Keep Option-3 as a shell alias for muscle memory on two-tab hosts.
+  if host.remote and number == 3 then number = 2 end
+  local name = number == 1 and (info.agent or "Claude")
+      or (number == 2 and not host.remote and "Neovim" or "Shell")
   if pick then
     name = choose("Choose worktree agent")
     if not name then return end
@@ -390,8 +451,8 @@ local function show_slot(ctx, number, pick)
   if block then
     call("session.focus_block", { session_id = id, block_id = block })
   else
-    check_directory(info)
-    local args = tab(info.dir, name)
+    check_directory(host, info)
+    local args = tab(host, info.dir, name)
     args.session_id = id
     local created = call("session.new_window", args)
     window = created.window_id
@@ -414,10 +475,10 @@ local function show_slot(ctx, number, pick)
       call("session.move_window", { session_id = id, window_id = window, before_window_id = before.window_id })
     end
   end
-  -- Server focus and the tab shown by the Mac client can differ. Select by
-  -- stable ID even when a renamed or recreated tab has changed position.
+  -- Server focus and the tab shown by the Mac client can differ.
   if ctx.client_id then
-    rex.client.queue("session.select", { session_id = id, window_id = window })
+    select_session(host, id, window)
+    mark_recent(id)
   end
 end
 
@@ -426,48 +487,99 @@ local function shortcut(key, name, title, fn)
   rex.bind(key, name)
 end
 
-local function switch_worktree()
+-- rex.call follows the focused session. rex.exec still runs on the Mac,
+-- which lets a VPS tab include the Mac's sessions in the same picker.
+local function local_sessions(ctx)
+  if not ctx.server then return call("session.list").sessions end
+  local bundled = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+  for _, exe in ipairs({ "rex", bundled }) do
+    local result = rex.exec({ exe, "--autostart=false", "ls", "--json" })
+    if result and result.ok then return assert(rex.json.decode(result.stdout)).sessions end
+  end
+  error("Could not list local Rex sessions.", 0)
+end
+
+local function sidebar(ctx)
+  local ordered = {}
+  local function append(label, sessions)
+    for _, s in ipairs(sessions or {}) do
+      ordered[#ordered + 1] = { session_id = s.session_id, label = s.label, server = label }
+    end
+  end
+  append(nil, local_sessions(ctx))
+  local seen = {}
+  for _, label in ipairs(rex.servers() or {}) do
+    seen[label] = true
+    local ok, response = pcall(function()
+      if label == ctx.server then return call("session.list") end
+      return rex.server(label).call("session.list")
+    end)
+    if ok and response then append(label, response.sessions) end
+  end
+  if ctx.server and not seen[ctx.server] then append(ctx.server, call("session.list").sessions) end
+  return ordered
+end
+
+local function switch_worktree(ctx)
+  local mac = workspace_host({})
   local active = {}
-  for _, session in ipairs(call("session.list").sessions or {}) do
+  for _, session in ipairs(sidebar(ctx)) do
     local ok, info = pcall(read_session, session.session_id)
-    if ok and type(info) == "table" and info.key and info.dir then
-      active[info.key] = { id = session.session_id, info = info }
+    if ok and type(info) == "table" and info.key and info.dir
+        and (info.host_id ~= nil) == (session.server ~= nil) then
+      active[info.key] = { session = session, info = info }
     end
   end
 
-  -- Only the checkout index is written at open time. Pane assignments can
-  -- change later, and Rex lets users rename and reorder sessions.
-  local items, targets, titles = {}, {}, {}
+  -- Keep the current checkout accessible but never ahead of the previous one.
+  local items, targets, titles, current = {}, {}, {}, nil
   local files = next(active) and rex.exec({ "ls", "-1t" }, { cwd = state })
   for key in (files and files.stdout or ""):gmatch("[^\n]+") do
     local target = active[key]
     if target then
-      local dir = target.info.dir
-      if not titles[dir] then
-        local found, trees = pcall(worktrees, dir)
+      local dir, s = target.info.dir, target.session
+      if not s.server and not titles[dir] then
+        local found, trees = pcall(worktrees, mac, dir)
         if found then
           for _, tree in ipairs(trees) do
             titles[tree.path] = basename(trees[1].path) .. "/" .. tree.title
           end
         end
       end
-      if titles[dir] and not targets[dir] then
-        targets[dir] = target
-        items[#items + 1] = { id = dir, title = titles[dir], subtitle = dir, icon = "branch" }
+      local title = s.server and s.label or titles[dir]
+      if title then
+        targets[s.session_id] = target
+        local item = { id = s.session_id, title = title,
+          subtitle = (s.server or "Local") .. " · " .. dir, icon = "branch" }
+        if s.session_id == ctx.session_id then
+          item.detail = "Current"
+          current = item
+        else
+          items[#items + 1] = item
+        end
       end
     end
   end
+  if current then items[#items + 1] = current end
   if #items == 0 then error("No open worktrees. Use Open Worktree… first.", 0) end
-  local dir = ask(rex.ui.pick, { title = "Switch Worktree", items = items })
-  if not dir then return end
-  local target = targets[dir]
-  check_directory(target.info)
-  rex.client.queue("session.select", { session_id = target.id })
+  local id = ask(rex.ui.pick, { title = "Switch Worktree", items = items })
+  if not id or id == ctx.session_id then return end
+  local target = targets[id]
+  if not target.session.server then
+    check_directory(mac, target.info)
+    select_session(mac, id)
+  elseif target.session.server == ctx.server then
+    select_session(workspace_host(ctx), id)
+  else
+    step_sessions(sidebar(ctx), ctx.session_id, id)
+  end
+  mark_recent(ctx.session_id)
+  mark_recent(id)
 end
 
 shortcut("alt+w", "worktree_switch", "Switch Worktree…", switch_worktree)
 shortcut("alt+[Digit1]", "worktree_agent", "Focus or Start Agent", function(ctx) show_slot(ctx, 1) end)
-shortcut("alt+[Digit2]", "worktree_editor", "Focus or Start Neovim", function(ctx) show_slot(ctx, 2) end)
+shortcut("alt+[Digit2]", "worktree_editor", "Focus or Start Neovim or Remote Shell", function(ctx) show_slot(ctx, 2) end)
 shortcut("alt+[Digit3]", "worktree_shell", "Focus or Start Shell", function(ctx) show_slot(ctx, 3) end)
 rex.action {
   name = "worktree_choose_agent", title = "Choose Worktree Agent…", category = "Worktree",
@@ -479,7 +591,7 @@ shortcut("alt+v", "worktree_split_right", "Split Right With…", function(ctx) s
 shortcut("alt+shift+v", "worktree_split_down", "Split Below With…", function(ctx) split(ctx, true) end)
 shortcut("cmd+ctrl+w", "worktree_close", "Close Worktree Session…", function(ctx)
   local id = ctx.session_id
-  if not id or ctx.server then error("Choose a local session first.", 0) end
+  if not id then error("Choose a session first.", 0) end
   local view = call("session.view", { session_id = id })
   local choice = ask(rex.ui.pick, {
     title = "Close " .. view.label .. "?",

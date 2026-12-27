@@ -214,6 +214,7 @@ install_configs() {
   copy_config "$REPO_DIR/git/ignore" "$CONFIG_DIR/git/ignore"
   copy_config "$REPO_DIR/nvim" "$CONFIG_DIR/nvim"
   copy_config "$REPO_DIR/wezterm/wezterm.lua" "$HOME/.wezterm.lua"
+  copy_config "$REPO_DIR/rex/worktree_host.lua" "$CONFIG_DIR/rex/worktree_host.lua"
   copy_config "$REPO_DIR/rex/worktrees.lua" "$CONFIG_DIR/rex/worktrees.lua"
   copy_config "$REPO_DIR/rex/init.lua" "$CONFIG_DIR/rex/init.lua"
   copy_config "$REPO_DIR/btop/btop.conf" "$CONFIG_DIR/btop/btop.conf"
