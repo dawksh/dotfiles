@@ -111,7 +111,7 @@ class BootstrapTests(unittest.TestCase):
         self.driver.chmod(0o755)
         self.checkout = self.root / "checkout"
         self.checkout.mkdir()
-        for name in ["shell", "git", "tmux", "nvim", "wezterm", "btop", "neofetch", "supertree"]:
+        for name in ["shell", "git", "tmux", "nvim", "wezterm", "rex", "btop", "neofetch", "supertree"]:
             shutil.copytree(REPO / name, self.checkout / name)
         self.os_release = self.root / "os-release"
         self.os_release.write_text('ID=ubuntu\nVERSION_ID="24.04"\n')
@@ -158,6 +158,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse((config / "lua/plugins/telescope.lua").exists())
         self.assertFalse((config / ".git").exists())
         self.assertEqual((self.home / ".wezterm.lua").read_bytes(), (REPO / "wezterm/wezterm.lua").read_bytes())
+        self.assertEqual((self.home / ".config/rex/init.lua").read_bytes(), (REPO / "rex/init.lua").read_bytes())
         self.assertTrue((self.home / ".config/dotfiles/aliases.zsh").exists())
         self.assertTrue((self.home / ".config/btop/btop.conf").exists())
         self.assertTrue((self.home / ".config/neofetch/config.conf").exists())
@@ -190,7 +191,16 @@ class BootstrapTests(unittest.TestCase):
     def test_custom_config_and_zdotdir(self):
         self.env["XDG_CONFIG_HOME"] = str(self.home / "config")
         self.env["ZDOTDIR"] = str(self.home / "zsh")
+        rex = self.home / "config/rex"
+        rex.mkdir(parents=True)
+        (rex / "init.lua").write_text("-- previous bindings\n")
+        (rex / "local.lua").write_text("-- local settings\n")
         self.run_bootstrap("--config-only")
+        self.assertEqual((rex / "init.lua").read_bytes(), (REPO / "rex/init.lua").read_bytes())
+        self.assertEqual((rex / "local.lua").read_text(), "-- local settings\n")
+        self.assertFalse((self.home / ".config/rex").exists())
+        backup, = (self.home / ".local/state/dotfiles/backups").glob("*/config/rex/init.lua")
+        self.assertEqual(backup.read_text(), "-- previous bindings\n")
         self.assertTrue((self.home / "config/nvim/init.lua").exists())
         self.assertTrue((self.home / "zsh/.zshrc").exists())
         self.assertTrue((self.home / "config/dotfiles/aliases.zsh").exists())

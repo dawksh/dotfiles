@@ -54,6 +54,7 @@ It copies the following configs and changes the user's login shell to Zsh:
 | `tmux/tmux.conf` | `~/.tmux.conf` | Ctrl-A prefix, mouse, colors, pane/window bindings |
 | `nvim/` | `~/.config/nvim/` | LazyVim, Gruvbox, TypeScript/JSON, Pyright, hidden-file picker |
 | `wezterm/wezterm.lua` | `~/.wezterm.lua` | Framer colors, 14pt font, 120×28 window, Option-arrow word movement |
+| `rex/init.lua` | `~/.config/rex/init.lua` | Ctrl-A then Tab or Shift-Tab switches tabs, Ctrl-A twice sends Ctrl-A, Alt-Up/Down moves between panes |
 | `btop/btop.conf` | `~/.config/btop/btop.conf` | Network/process/CPU/memory layout, colors, graphs |
 | `neofetch/config.conf` | `~/.config/neofetch/config.conf` | System information and appearance preferences |
 | `supertree/` | `~/.config/supertree/` | Codex harness preference, worktree/sidebar/window shortcuts |
@@ -62,10 +63,15 @@ It copies the following configs and changes the user's login shell to Zsh:
 identity, preserving existing credential helpers and other settings. The ignore
 file uses Git's default XDG location; an existing `core.excludesFile` still takes
 precedence. Optional NVM, rbenv, Cargo, Solana, OpenCode, CRE, OKC, and Java
-integrations are enabled only if installed. These tools, WezTerm, Neofetch,
+integrations are enabled only if installed. These tools, WezTerm, Rex, Neofetch,
 Supertree (`st`), and Codex are not installed by this repo. Their captured configs
 take effect when the corresponding programs are installed. WezTerm settings
 apply on the computer running WezTerm, including for SSH sessions.
+
+Edit `rex/init.lua` in this checkout to change Rex shortcuts. To check the
+bindings before installing them, run `rex config check rex/init.lua`. The
+bootstrap copies only `init.lua` into the Rex config directory and preserves
+other files there. If you set `REX_CONFIG`, Rex reads that file instead.
 
 Supertree retains the source machine's Codex command, including its
 `--dangerously-bypass-approvals-and-sandbox` option. Edit
