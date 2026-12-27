@@ -162,6 +162,13 @@ class WorktreeTests(unittest.TestCase):
         self.assertFalse(self.rex("ls", "--json")["sessions"])
         self.assertEqual(self.git("branch", "--show-current"), "main")
 
+    def test_new_worktree_picker_includes_fuze_api(self):
+        api = self.home / "fuze" / "api"
+        api.parent.mkdir()
+        self.git("clone", "-q", str(self.repo), str(api))
+        opened = self.rex("do", "worktree_new", "--args", json.dumps({"answers": ["api", "main"]}), "--json")
+        self.assertEqual(opened["tabs"][0]["dir"], str(api))
+
     def test_existing_branch_detached_checkout_and_repository_picker(self):
         self.git("branch", "review")
         opened = self.choose("review", action="worktree_new")

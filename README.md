@@ -140,8 +140,9 @@ when connecting to a server over SSH.
 Open the Rex command palette and search for `worktree` to work with local repositories.
 
 - **Open Worktree…** lists checkouts for the focused terminal's repository.
-  Choose **Switch repository…** to pick another project under `~/projects`
-  or enter a path. This project picker also opens outside a Git checkout.
+  Choose **Switch repository…** to pick a checkout under `~/projects`, a main
+  repository under `~/fuze`, or enter a path. This picker also opens outside
+  a Git checkout.
 - **New Worktree…** asks for a branch name. For a new branch, choose the
   current commit or a local branch as the base. For an existing branch,
   Rex opens its checkout or creates one if needed. New directories live

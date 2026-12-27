@@ -62,13 +62,23 @@ end
 
 local function choose_repo()
   local items = {}
-  local found = rex.exec({ "find", projects, "-mindepth", "2", "-maxdepth", "2", "-name", ".git", "-print0" })
-  if found then
-    for path in found.stdout:gmatch("([^%z]+)/%.git%z") do
-      items[#items + 1] = { id = path, title = basename(path), icon = "folder" }
+  local function collect(root, main_only)
+    local args = { "find", root, "-mindepth", "2", "-maxdepth", "2", "-name", ".git" }
+    -- Linked worktrees next to the main checkout have a .git file.
+    if main_only then
+      table.insert(args, "-type")
+      table.insert(args, "d")
     end
-    table.sort(items, function(a, b) return a.title < b.title end)
+    table.insert(args, "-print0")
+    local found = rex.exec(args)
+    if not found then return end
+    for path in found.stdout:gmatch("([^%z]+)/%.git%z") do
+      items[#items + 1] = { id = path, title = basename(path), subtitle = path, icon = "folder" }
+    end
   end
+  collect(projects)
+  collect(home .. "/fuze", true)
+  table.sort(items, function(a, b) return a.title < b.title end)
   items[#items + 1] = { id = "path", title = "Enter repository path…" }
   local dir = ask(rex.ui.pick, { title = "Choose repository", items = items })
   if dir ~= "path" then return dir end
