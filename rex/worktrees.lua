@@ -1,4 +1,4 @@
--- One Rex session per local Git checkout. Nothing runs until a palette action.
+-- One Rex session per local Git checkout. Tabs are identified by pane ID, not position.
 local home = os.getenv("HOME")
 local projects = home .. "/projects"
 local state = (os.getenv("XDG_STATE_HOME") or home .. "/.local/state") .. "/rex/worktrees"
@@ -94,14 +94,68 @@ local function worktrees(repo)
   return trees
 end
 
-local function tab(dir, label, command)
+local agents = { Claude = true, Codex = true }
+local function executable(name)
+  local path = home .. "/.local/bin/" .. name
+  local found = rex.exec({ "test", "-x", path })
+  return found and found.ok and path or name
+end
+
+local function tab(dir, label)
+  local command
+  if label == "Claude" then command = { executable("claude") }
+  elseif label == "Codex" then command = { executable("codex"), "--no-daemon" }
+  elseif label == "Neovim" then command = { "nvim" }
+  elseif label ~= "Shell" then error("Unknown program", 0) end
   return {
     window_label = label,
     layout = rex.layout.block {
+      label = label,
       flavor = "com.superlogical.terminal.shell",
       options = { cwd = dir, command = command },
     },
   }
+end
+
+-- Keep the original checkout -> session file compatible with older dotfiles.
+local function read_session(id)
+  if not id then return end
+  local f = io.open(state .. "/" .. id .. ".json", "r")
+  if not f then return end
+  local data = f:read("*a")
+  f:close()
+  return rex.json.decode(data)
+end
+
+local function save_session(id, info)
+  local path = state .. "/" .. id .. ".json"
+  local f = assert(io.open(path .. ".tmp", "w"))
+  assert(f:write(rex.json.encode(info)))
+  assert(f:close())
+  assert(os.rename(path .. ".tmp", path))
+end
+
+-- Older sessions have only a directory index. The first shortcut can inspect
+-- the windows once the client is attached to the selected session.
+local function load_slots(id, info)
+  if info.slots then return end
+  local slots = {}
+  for _, w in ipairs(call("session.view", { session_id = id }).windows) do
+    local name = w.label
+    if agents[name] or name == "Neovim" or name == "Shell" then
+      slots[name] = w.focused_block_id
+    end
+  end
+  info.agent = slots.Codex and not slots.Claude and "Codex" or "Claude"
+  info.slots = slots
+  save_session(id, info)
+end
+
+local function check_directory(info)
+  if digest(run({ "ls", "-di", info.dir })) ~= info.key
+      or git(info.dir, "rev-parse", "--show-toplevel") ~= info.dir .. "\n" then
+    error("Checkout changed. Reopen it from Open Worktree.", 0)
+  end
 end
 
 local function open_tree(main, tree)
@@ -124,6 +178,9 @@ local function open_tree(main, tree)
     saved:close()
     for _, session in ipairs(call("session.list").sessions or {}) do
       if session.session_id == previous then
+        if not read_session(previous) then
+          save_session(previous, { dir = dir, key = key })
+        end
         rex.client.queue("session.select", { session_id = previous })
         return
       end
@@ -136,14 +193,18 @@ local function open_tree(main, tree)
     label = label,
     idempotency_key = key .. (previous or ""),
     initial_windows = {
-      tab(dir, "Codex", { "codex", "--no-daemon" }),
-      tab(dir, "Neovim", { "nvim" }),
+      tab(dir, "Claude"),
+      tab(dir, "Neovim"),
       tab(dir, "Shell"),
     },
   })
   local output = assert(io.open(file, "w"))
   assert(output:write(created.session_id, "\n"))
   assert(output:close())
+  local windows = created.initial_windows
+  save_session(created.session_id, { dir = dir, key = key, slots = {
+    Claude = windows[1].block_ids[1], Neovim = windows[2].block_ids[1], Shell = windows[3].block_ids[1],
+  } })
   rex.client.queue("session.select", {
     session_id = created.session_id,
     window_id = created.initial_windows[1].window_id,
@@ -213,3 +274,148 @@ rex.action {
   name = "worktree_new", title = "New Worktree…", category = "Git",
   run = function(ctx) open_picker(ctx, true) end,
 }
+
+local function process(id)
+  local result = rex.block.call("com.superlogical.terminal", "process", { block_id = id })
+  return result
+end
+
+-- The first choice on a split is the other agent. A fresh worktree starts with Claude.
+local function choose(title, complement, include_tools)
+  local items = {}
+  local function add(name) items[#items + 1] = { id = name, title = name } end
+  if complement then add("Codex"); add("Claude")
+  else add("Claude"); add("Codex") end
+  if include_tools then add("Shell"); add("Neovim") end
+  return ask(rex.ui.pick, { title = title, items = items })
+end
+
+local function local_pane(ctx)
+  if ctx.server or not ctx.block_id then return end
+  local host = call("server.status").host_id
+  for _, b in ipairs(call("session.list_blocks", { session_id = ctx.session_id }).blocks) do
+    if b.block_id == ctx.block_id and b.host_id == host and b.creator_name == "com.superlogical.terminal" then
+      return b, process(b.block_id)
+    end
+  end
+end
+
+local function split(ctx, down)
+  local b, p = local_pane(ctx)
+  if not b then
+    return rex.client.queue("pane.split", { direction = down and "down" or "right" })
+  end
+  local info = read_session(ctx.session_id)
+  if info then load_slots(ctx.session_id, info) end
+  local fg = p and p.foreground
+  local dir = info and info.dir or (fg and fg.cwd)
+  if not dir then error("No local working directory for this pane.", 0) end
+  local program = fg and (fg.invoked_path or fg.path or fg.name) or ""
+  local claude = b.label == "Claude" or (info and info.slots.Claude == ctx.block_id)
+      or program:lower():find("claude", 1, true)
+  local name = choose(down and "Split below" or "Split right", claude, true)
+  if not name then return end
+  if info then check_directory(info) end
+  call("session.new_split", {
+    session_id = ctx.session_id, anchor_id = ctx.block_id,
+    direction = down and "vertical" or "horizontal", side = "after",
+    layout = tab(dir, name).layout, focus = true,
+  })
+end
+
+local function show_slot(ctx, number, pick)
+  local id = ctx.session_id
+  local info = not ctx.server and read_session(id)
+  if not info then
+    if not pick then return rex.client.queue("client.tab.goto", { index = number }) end
+    local _, p = local_pane(ctx)
+    if not p or not p.foreground then error("Choose a local terminal first.", 0) end
+    local name = choose("Open agent")
+    if not name then return end
+    local args = tab(p.foreground.cwd, name)
+    args.session_id = id
+    call("session.new_window", args)
+    return
+  end
+  load_slots(id, info)
+  local name = ({ info.agent or "Claude", "Neovim", "Shell" })[number]
+  if pick then
+    name = choose("Choose worktree agent")
+    if not name then return end
+  end
+
+  -- Check membership before focusing. A tab may have been renamed, split or closed.
+  local placed = {}
+  for _, b in ipairs(call("session.list_blocks", { session_id = id }).blocks) do
+    if b.window_id then placed[b.block_id] = b.window_id end
+  end
+  local function running(role)
+    local block = info.slots[role]
+    if not placed[block] then return end
+    local p = process(block)
+    if p and (p.foreground or not p.last_exit) then return block end
+  end
+  local block = running(name)
+  if number == 1 and name ~= "Claude" and not pick and not block then
+    name = "Claude"
+    block = running(name)
+  end
+  local window = placed[block]
+  if block then
+    call("session.focus_block", { session_id = id, block_id = block })
+  else
+    check_directory(info)
+    local args = tab(info.dir, name)
+    args.session_id = id
+    local created = call("session.new_window", args)
+    window = created.window_id
+    info.slots[name] = created.block_ids[1]
+  end
+  local changed = not block or (number == 1 and name ~= (info.agent or "Claude"))
+  if number == 1 and changed then
+    -- Keep a second live agent accessible without displacing the editor or shell.
+    local old = placed[info.slots[info.agent or "Claude"]]
+    if old and old ~= window then
+      call("session.move_window", { session_id = id, window_id = old })
+    end
+    info.agent = name
+  end
+  if changed then
+    save_session(id, info)
+    local windows = call("session.view", { session_id = id }).windows
+    local before = windows[number]
+    if before and before.window_id ~= window then
+      call("session.move_window", { session_id = id, window_id = window, before_window_id = before.window_id })
+    end
+  end
+end
+
+local function shortcut(key, name, title, fn)
+  rex.action { name = name, title = title, category = "Worktree", run = fn }
+  rex.bind(key, name)
+end
+
+shortcut("alt+1", "worktree_agent", "Focus or Start Agent", function(ctx) show_slot(ctx, 1) end)
+shortcut("alt+2", "worktree_editor", "Focus or Start Neovim", function(ctx) show_slot(ctx, 2) end)
+shortcut("alt+3", "worktree_shell", "Focus or Start Shell", function(ctx) show_slot(ctx, 3) end)
+rex.action {
+  name = "worktree_choose_agent", title = "Choose Worktree Agent…", category = "Worktree",
+  run = function(ctx) show_slot(ctx, 1, true) end,
+}
+rex.unbind("cmd+d")
+rex.unbind("cmd+shift+d")
+shortcut("alt+v", "worktree_split_right", "Split Right With…", function(ctx) split(ctx, false) end)
+shortcut("alt+shift+v", "worktree_split_down", "Split Below With…", function(ctx) split(ctx, true) end)
+shortcut("cmd+ctrl+w", "worktree_close", "Close Worktree Session…", function(ctx)
+  local id = ctx.session_id
+  if not id or ctx.server then error("Choose a local session first.", 0) end
+  local view = call("session.view", { session_id = id })
+  local choice = ask(rex.ui.pick, {
+    title = "Close " .. view.label .. "?",
+    items = {
+      { id = "cancel", title = "Cancel" },
+      { id = "close", title = "Close all tabs and programs", subtitle = "Keep the Git worktree and files on disk" },
+    },
+  })
+  if choice == "close" then call("session.destroy", { session_id = id, undoable = true }) end
+end)

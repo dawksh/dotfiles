@@ -40,9 +40,9 @@ rex.client.queue = function(name, args)
 end
 local call = rex.call
 rex.call = function(method, args)
-  if method == "session.create" then
+  if method == "session.create" or method == "session.new_window" or method == "session.new_split" then
     result.tabs = {}
-    for i, window in ipairs(args.initial_windows) do
+    for i, window in ipairs(args.initial_windows or { args }) do
       local options = window.layout.block.options
       result.tabs[i] = { dir = options.cwd, command = options.command }
       options.shell, options.command = "none", { "/bin/sleep", "120" }
@@ -113,9 +113,9 @@ class WorktreeTests(unittest.TestCase):
         self.assertNotEqual(selection["session_id"], main["selection"]["session_id"])
         view = self.rex("session", "inspect", selection["session_id"], "--json")
         self.assertEqual(view["label"], self.repo.name + "/feat/login")
-        self.assertEqual([w["label"] for w in view["windows"]], ["Codex", "Neovim", "Shell"])
+        self.assertEqual([w["label"] for w in view["windows"]], ["Claude", "Neovim", "Shell"])
         self.assertEqual(selection["window_id"], view["windows"][0]["window_id"])
-        self.assertEqual([t.get("command") for t in opened["tabs"]], [["codex", "--no-daemon"], ["nvim"], None])
+        self.assertEqual([t.get("command") for t in opened["tabs"]], [["claude"], ["nvim"], None])
         path = Path(opened["tabs"][0]["dir"])
         self.assertTrue(path.is_relative_to(self.home / "projects/.worktrees"))
         self.assertTrue(all(t["dir"] == str(path) for t in opened["tabs"]))
@@ -130,6 +130,37 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual(len(self.rex("ls", "--json")["sessions"]), 2)
         self.rex("kill", selection["session_id"])
         self.assertNotEqual(self.choose("feat/login")["selection"]["session_id"], selection["session_id"])
+
+    def test_agent_picker_keeps_editor_and_shell_and_reuses_agent(self):
+        session = self.choose("main")["selection"]["session_id"]
+
+        def select_agent(name):
+            return self.rex("do", "worktree_choose_agent", "-s", session,
+                            "--args", json.dumps({"answers": [name]}), "--json")
+
+        opened = select_agent("Codex")
+        self.assertEqual(opened["tabs"], [{"dir": str(self.repo), "command": ["codex", "--no-daemon"]}])
+        view = self.rex("session", "inspect", session, "--json")
+        self.assertEqual([w["label"] for w in view["windows"]], ["Codex", "Neovim", "Shell", "Claude"])
+        select_agent("Claude")
+        view = self.rex("session", "inspect", session, "--json")
+        self.assertEqual([w["label"] for w in view["windows"]], ["Claude", "Neovim", "Shell", "Codex"])
+
+    def test_split_and_close_preserve_checkout(self):
+        session = self.choose("main")["selection"]["session_id"]
+
+        def answer(action, choice):
+            return self.rex("do", action, "-s", session, "--args", json.dumps({"answers": [choice]}), "--json")
+
+        right = answer("worktree_split_right", "Codex")
+        self.assertEqual(right["tabs"], [{"dir": str(self.repo), "command": ["codex", "--no-daemon"]}])
+        below = answer("worktree_split_down", "Shell")
+        self.assertEqual(below["tabs"], [{"dir": str(self.repo)}])
+        answer("worktree_close", "cancel")
+        self.assertEqual(len(self.rex("ls", "--json")["sessions"]), 1)
+        answer("worktree_close", "close")
+        self.assertFalse(self.rex("ls", "--json")["sessions"])
+        self.assertEqual(self.git("branch", "--show-current"), "main")
 
     def test_existing_branch_detached_checkout_and_repository_picker(self):
         self.git("branch", "review")

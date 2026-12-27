@@ -1,7 +1,26 @@
 # Dotfiles
 
 Bootstrap Daksh's terminal setup on Debian, Ubuntu or macOS, on x86_64 or ARM64.
-Configs were captured from the active machine, with personal absolute paths removed.
+The live configs on Daksh’s Mac are the source of truth for Neovim, Zsh, Rex,
+tmux and WezTerm. This repo holds a portable snapshot for other machines.
+
+## Refreshing the snapshot
+
+Start with the Mac’s live files in the table below and review the differences
+before committing. Bootstrap copies files **to** the machine and replaces the
+Neovim directory, including any separate Git checkout. Avoid running it on
+the source Mac to capture changes.
+
+- Copy Neovim settings and the lockfile without its `.git` directory. Keep
+  the repo’s pinned plugin installer and headless restore code.
+- Port shell settings into `shell/` and update `shell/oh-my-zsh.rev` from
+  `git -C ~/.oh-my-zsh rev-parse HEAD`. Keep secrets and personal paths local.
+- Copy the two Rex Lua files and `~/.wezterm.lua`. Keep the conditional
+  Supertree include in tmux so the config works without `st`.
+- Exclude Git and Supertree from Mac refreshes. Keep the btop and Neofetch
+  defaults when the corresponding configs are absent.
+
+## Installing on another machine
 
 From a checkout:
 
@@ -9,7 +28,7 @@ From a checkout:
 bash bootstrap.sh
 ```
 
-On a new machine, after these changes have been pushed to `main`:
+To install directly from `main` on a new machine:
 
 ```sh
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/dawksh/dotfiles/main/bootstrap.sh)"
@@ -51,9 +70,9 @@ It copies the following configs and changes the user's login shell to Zsh:
 | `shell/env.zsh` | `~/.config/dotfiles/env.zsh` | Bun/local binaries, Neovim as editor |
 | `git/gitconfig` | `~/.config/dotfiles/gitconfig` | Git identity: daksh / akshd@outlook.com |
 | `git/ignore` | `~/.config/git/ignore` | Ignore local Claude settings |
-| `tmux/tmux.conf` | `~/.tmux.conf` | Ctrl-A prefix, mouse, colors, pane/window bindings |
+| `tmux/tmux.conf` | `~/.tmux.conf` | Ctrl-A prefix, Option-Left/Right word movement, Shift-Enter, prefix then `\|` or `-` to split, prefix then `r` to reload |
 | `nvim/` | `~/.config/nvim/` | LazyVim, Rosé Pine Moon, Diffview, Claude Code, Markdown, TypeScript, JSON, project-local Biome |
-| `wezterm/wezterm.lua` | `~/.wezterm.lua` | Framer colors, 14pt font, 120×28 window, Option-arrow word movement |
+| `wezterm/wezterm.lua` | `~/.wezterm.lua` | Framer colors, 14pt font, 120×28 window, 95% opacity, hidden single-tab bar, Option-arrow word movement |
 | `rex/init.lua`, `rex/worktrees.lua` | `~/.config/rex/` | Git worktree actions, Ctrl-A then Tab or Shift-Tab switches tabs, Ctrl-A twice sends Ctrl-A, Alt-Up/Down moves between panes |
 | `btop/btop.conf` | `~/.config/btop/btop.conf` | Network/process/CPU/memory layout, colors, graphs |
 | `neofetch/config.conf` | `~/.config/neofetch/config.conf` | System information and appearance preferences |
@@ -68,7 +87,7 @@ Supertree (`st`), and Codex are not installed by this repo. Their captured confi
 take effect when the corresponding programs are installed. WezTerm settings
 apply on the computer running WezTerm, including for SSH sessions.
 
-Supertree retains the source machine's Codex command, including its
+The bundled Supertree config uses Codex with the
 `--dangerously-bypass-approvals-and-sandbox` option. Edit
 `~/.config/supertree/config` to change that command. Its tmux shortcuts load only
 when `~/.local/bin/st` is executable. Supertree uses `~/.config/supertree` even
@@ -118,8 +137,7 @@ when connecting to a server over SSH.
 
 ## Rex worktrees
 
-Open the Rex command palette and search for `worktree`. The two actions work
-on local repositories and have no shortcut bindings.
+Open the Rex command palette and search for `worktree` to work with local repositories.
 
 - **Open Worktree…** lists checkouts for the focused terminal's repository.
   Choose **Switch repository…** to pick another project under `~/projects`
@@ -129,11 +147,20 @@ on local repositories and have no shortcut bindings.
   Rex opens its checkout or creates one if needed. New directories live
   under `~/projects/.worktrees/`.
 
-Each checkout gets a Rex session named `repo/branch` with Codex
-(`codex --no-daemon`), Neovim and a login shell. Codex gets focus on first
-open. Reopening selects the same session, even after a rename, and leaves
-its tabs alone. Closing the session leaves the worktree on disk. The next
-open starts fresh programs. Session IDs are stored under
+Each checkout gets a Rex session named `repo/branch` with Claude Code,
+Neovim and a login shell. Claude gets focus on first open. Use **Choose
+Worktree Agent…** to switch to Codex (`codex --no-daemon`) or back to Claude.
+Both agents can stay open. Install the agents you use separately.
+
+| Shortcut | Action |
+| --- | --- |
+| Option-1, Option-2, Option-3 | Focus or start the selected agent, Neovim or shell |
+| Option-V, Option-Shift-V | Split right or below and choose an agent, shell or Neovim |
+| Cmd-Ctrl-W | Confirm closing the session while keeping the checkout on disk |
+
+Reopening selects the same session, even after a rename, and leaves its tabs
+alone. A closed session starts fresh programs the next time you open it.
+Session IDs and pane assignments stay under
 `${XDG_STATE_HOME:-~/.local/state}/rex/worktrees/`.
 
 These actions use Git directly. Existing Supertree checkouts are available,
