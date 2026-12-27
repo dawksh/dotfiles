@@ -73,7 +73,7 @@ It copies the following configs and changes the user's login shell to Zsh:
 | `tmux/tmux.conf` | `~/.tmux.conf` | Ctrl-A prefix, Option-Left/Right word movement, Shift-Enter, prefix then `\|` or `-` to split, prefix then `r` to reload |
 | `nvim/` | `~/.config/nvim/` | LazyVim, Rosé Pine Moon, Diffview, Claude Code, Markdown, TypeScript, JSON, project-local Biome |
 | `wezterm/wezterm.lua` | `~/.wezterm.lua` | Framer colors, 14pt font, 120×28 window, 95% opacity, hidden single-tab bar, Option-arrow word movement |
-| `rex/init.lua`, `rex/worktrees.lua` | `~/.config/rex/` | Git worktree actions, Ctrl-A then Tab or Shift-Tab switches tabs, Ctrl-A twice sends Ctrl-A, Alt-Up/Down moves between panes |
+| `rex/init.lua`, `rex/worktrees.lua` | `~/.config/rex/` | Git worktree actions, Ctrl-A then Tab or Shift-Tab switches tabs, Ctrl-A twice sends Ctrl-A, Option-H/J/K/L moves between panes |
 | `btop/btop.conf` | `~/.config/btop/btop.conf` | Network/process/CPU/memory layout, colors, graphs |
 | `neofetch/config.conf` | `~/.config/neofetch/config.conf` | System information and appearance preferences |
 | `supertree/` | `~/.config/supertree/` | Codex harness preference, worktree/sidebar/window shortcuts |
@@ -140,13 +140,20 @@ when connecting to a server over SSH.
 Open the Rex command palette and search for `worktree` to work with local repositories.
 
 - **Open Worktree…** lists checkouts for the focused terminal's repository.
-  Choose **Switch repository…** to pick a checkout under `~/projects`, a main
-  repository under `~/fuze`, or enter a path. This picker also opens outside
-  a Git checkout.
+  Choose **Switch repository…** to pick a repository or enter a path.
+  This picker also opens outside a Git checkout.
 - **New Worktree…** asks for a branch name. For a new branch, choose the
   current commit or a local branch as the base. For an existing branch,
   Rex opens its checkout or creates one if needed. New directories live
   under `~/projects/.worktrees/`.
+
+The picker finds main Git repositories up to three folders below your home
+directory, including layouts like `~/repo`, `~/work/repo` and `~/src/org/repo`.
+It skips hidden directories, dependency folders, common macOS system and
+personal folders, and linked worktrees. To search different locations, set
+`REX_REPO_ROOTS` in the Rex server environment to a colon-separated list
+such as `$HOME/Code:/Volumes/Work`. **Enter repository path…** works for
+other locations.
 
 Each checkout gets a Rex session named `repo/branch` with Claude Code,
 Neovim and a login shell. Claude gets focus on first open. Use **Choose
@@ -156,6 +163,9 @@ Both agents can stay open. Install the agents you use separately.
 | Shortcut | Action |
 | --- | --- |
 | Option-1, Option-2, Option-3 | Focus or start the selected agent, Neovim or shell |
+| Option-H, Option-J, Option-K, Option-L | Focus the pane to the left, below, above or right, respectively |
+| Option-X | Close the focused pane |
+| Option-W | Switch between open worktrees across repositories, newest opened first. Keep the selected worktree's active tab. |
 | Option-V, Option-Shift-V | Split right or below and choose an agent, shell or Neovim |
 | Cmd-Ctrl-W | Confirm closing the session while keeping the checkout on disk |
 

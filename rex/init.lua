@@ -1,6 +1,11 @@
 rex.bind("ctrl+a>ctrl+a", "pane.send_key", { key = "ctrl+a" })
 rex.bind("ctrl+a>tab", "client.tab.next")
 rex.bind("ctrl+a>shift+tab", "client.tab.previous")
+rex.bind("alt+h", "pane.focus", { direction = "left" })
+rex.bind("alt+j", "pane.focus", { direction = "down" })
+rex.bind("alt+k", "pane.focus", { direction = "up" })
+rex.bind("alt+l", "pane.focus", { direction = "right" })
+rex.bind("alt+x", "pane.close")
 rex.bind("alt+up", "pane.focus", { direction = "up" })
 rex.bind("alt+down", "pane.focus", { direction = "down" })
 

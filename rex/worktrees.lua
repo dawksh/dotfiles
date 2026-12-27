@@ -60,29 +60,45 @@ local function current_repo(ctx)
   end
 end
 
-local function choose_repo()
-  local items = {}
-  local function collect(root, main_only)
-    local args = { "find", root, "-mindepth", "2", "-maxdepth", "2", "-name", ".git" }
-    -- Linked worktrees next to the main checkout have a .git file.
-    if main_only then
-      table.insert(args, "-type")
-      table.insert(args, "d")
-    end
-    table.insert(args, "-print0")
-    local found = rex.exec(args)
-    if not found then return end
-    for path in found.stdout:gmatch("([^%z]+)/%.git%z") do
-      items[#items + 1] = { id = path, title = basename(path), subtitle = path, icon = "folder" }
+-- Match ~/repo, ~/group/repo and ~/code/org/repo without scanning an entire
+-- home directory. A linked worktree has a .git file, not a .git directory.
+local function repositories()
+  local items, seen = {}, {}
+  local roots = os.getenv("REX_REPO_ROOTS") or ""
+  if roots == "" then roots = home end
+  for root in roots:gmatch("[^:]+") do
+    root = root:gsub("^~/", function() return home .. "/" end)
+    if root:sub(1, 1) == "/" then
+      local found = rex.exec({
+        "find", "-H", root, "-mindepth", "1", "-maxdepth", "4",
+        "(", "-name", ".git", "-type", "d", "-print0", "-prune", ")", "-o",
+        "(", "-name", ".*", "-o", "-name", "node_modules", "-o", "-name", "vendor",
+        "-o", "-path", home .. "/Library", "-o", "-path", home .. "/Applications",
+        "-o", "-path", home .. "/Desktop", "-o", "-path", home .. "/Documents",
+        "-o", "-path", home .. "/Downloads", "-o", "-path", home .. "/Movies",
+        "-o", "-path", home .. "/Music", "-o", "-path", home .. "/Pictures", ")", "-prune",
+      })
+      for path in (found and found.stdout or ""):gmatch("([^%z]+)/%.git%z") do
+        if not seen[path] then
+          seen[path] = true
+          items[#items + 1] = { id = path, title = basename(path), subtitle = path, icon = "folder" }
+        end
+      end
     end
   end
-  collect(projects)
-  collect(home .. "/fuze", true)
-  table.sort(items, function(a, b) return a.title < b.title end)
+  table.sort(items, function(a, b)
+    if a.title == b.title then return a.id < b.id end
+    return a.title < b.title
+  end)
+  return items
+end
+
+local function choose_repo()
+  local items = repositories()
   items[#items + 1] = { id = "path", title = "Enter repository path…" }
   local dir = ask(rex.ui.pick, { title = "Choose repository", items = items })
   if dir ~= "path" then return dir end
-  dir = ask(rex.ui.input, { title = "Repository path", value = projects .. "/" })
+  dir = ask(rex.ui.input, { title = "Repository path", value = home .. "/" })
   if dir then
     dir = dir:gsub("^~/", function() return home .. "/" end)
     if dir:sub(1, 1) ~= "/" then error("Enter an absolute path or use ~/.", 0) end
@@ -398,6 +414,11 @@ local function show_slot(ctx, number, pick)
       call("session.move_window", { session_id = id, window_id = window, before_window_id = before.window_id })
     end
   end
+  -- Server focus and the tab shown by the Mac client can differ. Select by
+  -- stable ID even when a renamed or recreated tab has changed position.
+  if ctx.client_id then
+    rex.client.queue("session.select", { session_id = id, window_id = window })
+  end
 end
 
 local function shortcut(key, name, title, fn)
@@ -405,9 +426,49 @@ local function shortcut(key, name, title, fn)
   rex.bind(key, name)
 end
 
-shortcut("alt+1", "worktree_agent", "Focus or Start Agent", function(ctx) show_slot(ctx, 1) end)
-shortcut("alt+2", "worktree_editor", "Focus or Start Neovim", function(ctx) show_slot(ctx, 2) end)
-shortcut("alt+3", "worktree_shell", "Focus or Start Shell", function(ctx) show_slot(ctx, 3) end)
+local function switch_worktree()
+  local active = {}
+  for _, session in ipairs(call("session.list").sessions or {}) do
+    local ok, info = pcall(read_session, session.session_id)
+    if ok and type(info) == "table" and info.key and info.dir then
+      active[info.key] = { id = session.session_id, info = info }
+    end
+  end
+
+  -- Only the checkout index is written at open time. Pane assignments can
+  -- change later, and Rex lets users rename and reorder sessions.
+  local items, targets, titles = {}, {}, {}
+  local files = next(active) and rex.exec({ "ls", "-1t" }, { cwd = state })
+  for key in (files and files.stdout or ""):gmatch("[^\n]+") do
+    local target = active[key]
+    if target then
+      local dir = target.info.dir
+      if not titles[dir] then
+        local found, trees = pcall(worktrees, dir)
+        if found then
+          for _, tree in ipairs(trees) do
+            titles[tree.path] = basename(trees[1].path) .. "/" .. tree.title
+          end
+        end
+      end
+      if titles[dir] and not targets[dir] then
+        targets[dir] = target
+        items[#items + 1] = { id = dir, title = titles[dir], subtitle = dir, icon = "branch" }
+      end
+    end
+  end
+  if #items == 0 then error("No open worktrees. Use Open Worktree… first.", 0) end
+  local dir = ask(rex.ui.pick, { title = "Switch Worktree", items = items })
+  if not dir then return end
+  local target = targets[dir]
+  check_directory(target.info)
+  rex.client.queue("session.select", { session_id = target.id })
+end
+
+shortcut("alt+w", "worktree_switch", "Switch Worktree…", switch_worktree)
+shortcut("alt+[Digit1]", "worktree_agent", "Focus or Start Agent", function(ctx) show_slot(ctx, 1) end)
+shortcut("alt+[Digit2]", "worktree_editor", "Focus or Start Neovim", function(ctx) show_slot(ctx, 2) end)
+shortcut("alt+[Digit3]", "worktree_shell", "Focus or Start Shell", function(ctx) show_slot(ctx, 3) end)
 rex.action {
   name = "worktree_choose_agent", title = "Choose Worktree Agent…", category = "Worktree",
   run = function(ctx) show_slot(ctx, 1, true) end,

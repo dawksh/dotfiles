@@ -20,6 +20,8 @@ rex.block.call = function(_, method)
   return { foreground = { cwd = focused } }
 end
 local function prompt(options)
+  if options.title == "Choose repository" then result.repositories = options.items end
+  if options.title == "Switch Worktree" then result.worktrees = options.items end
   local answer = table.remove(answers, 1)
   if not answer then return nil, "cancelled" end
   if answer == "remove fixture" then
@@ -56,6 +58,7 @@ rex.action = function(action)
   action.args = { answers = "array", focused = "string?" }
   action.run = function(ctx, args)
     answers, result, focused = args.answers, {}, args.focused
+    if ctx.origin == "key" then ctx.client_id = "test-client" end
     run(ctx)
     return result
   end
@@ -131,6 +134,30 @@ class WorktreeTests(unittest.TestCase):
         self.rex("kill", selection["session_id"])
         self.assertNotEqual(self.choose("feat/login")["selection"]["session_id"], selection["session_id"])
 
+    def test_switch_only_open_worktrees_in_reverse_open_order(self):
+        main = self.choose("main")["selection"]["session_id"]
+        feature = self.choose("new", "feature", "main")["selection"]["session_id"]
+        other = self.home / "other"
+        self.git("clone", "-q", str(self.repo), str(other))
+        self.rex("do", "worktrees", "--args", json.dumps({"answers": ["other", "main"]}), "--json")
+        self.rex("new", "ordinary", "--", "/bin/sleep", "120")
+        self.rex("session", "rename", feature, "renamed")
+        keymap = self.rex("keymap", "--json")
+        action, = [b["action"] for b in keymap["bindings"] if b["keys"] == ["alt+w"]]
+
+        def switch(*answers):
+            return self.rex("do", action, "--args", json.dumps({"answers": answers}), "--json")
+
+        result = switch(str(self.repo))
+        self.assertEqual([w["title"] for w in result["worktrees"]],
+                         ["other/main", self.repo.name + "/feature", self.repo.name + "/main"])
+        self.assertEqual(result["selection"], {"session_id": main})
+        self.assertNotIn("tabs", result)
+        self.rex("kill", feature)
+        cancelled = switch()
+        self.assertNotIn("selection", cancelled)
+        self.assertEqual([w["id"] for w in cancelled["worktrees"]], [str(other), str(self.repo)])
+
     def test_agent_picker_keeps_editor_and_shell_and_reuses_agent(self):
         session = self.choose("main")["selection"]["session_id"]
 
@@ -162,12 +189,37 @@ class WorktreeTests(unittest.TestCase):
         self.assertFalse(self.rex("ls", "--json")["sessions"])
         self.assertEqual(self.git("branch", "--show-current"), "main")
 
-    def test_new_worktree_picker_includes_fuze_api(self):
-        api = self.home / "fuze" / "api"
-        api.parent.mkdir()
+    def test_worktree_keys_select_and_restore_tabs(self):
+        sid = self.choose("main")["selection"]["session_id"]
+        self.rex("session", "rename", sid, "renamed")
+        keymap = self.rex("keymap", "--json")
+        keys = {b["keys"][0]: b["action"] for b in keymap["bindings"]}
+        for digit, role, label in [(2, "editor", "Neovim"), (3, "shell", "Shell"), (1, "agent", "Claude")]:
+            action = keys[f"alt+[Digit{digit}]"]
+            self.assertEqual(action, "worktree_" + role)
+            for reopen in (False, True):
+                if reopen:
+                    self.rex("window", "close", "-s", sid, target["window_id"])
+                result = self.rex("do", action, "-s", sid, "--origin", "key", "--args", '{"answers":[]}', "--json")
+                view = self.rex("session", "inspect", sid, "--json")
+                self.assertEqual(len(view["windows"]), 3)
+                target = view["windows"][digit - 1]
+                self.assertEqual(target["label"], label)
+                self.assertEqual(view["active_window_id"], target["window_id"])
+                self.assertEqual(result["selection"], {"session_id": sid, "window_id": target["window_id"]})
+
+    def test_new_worktree_picker_discovers_repos_without_machine_specific_paths(self):
+        api = self.home / "src" / "company" / "api"
+        api.parent.mkdir(parents=True)
         self.git("clone", "-q", str(self.repo), str(api))
+        self.git("clone", "-q", str(self.repo), str(self.home / "personal"))
+        self.git("worktree", "add", "-q", "--detach", str(self.home / "linked"))
+        for path in (".cache/ignored", "src/node_modules/ignored", "src/team/deep/ignored"):
+            (self.home / path / ".git").mkdir(parents=True)
         opened = self.rex("do", "worktree_new", "--args", json.dumps({"answers": ["api", "main"]}), "--json")
         self.assertEqual(opened["tabs"][0]["dir"], str(api))
+        self.assertEqual([r["title"] for r in opened["repositories"] if r["id"] != "path"],
+                         ["api", "personal", self.repo.name])
 
     def test_existing_branch_detached_checkout_and_repository_picker(self):
         self.git("branch", "review")
