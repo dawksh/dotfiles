@@ -21,7 +21,7 @@ Optional environment:
   DOTFILES_REPO_URL       HTTPS repository to clone for a standalone invocation
   DOTFILES_REF            Branch/tag to clone (default: main)
   DOTFILES_DIR            Standalone checkout path (default: ~/.local/share/dotfiles)
-  NVIM_VERSION            Release tag (default: v0.11.3, matching the source machine)
+  NVIM_VERSION            Release tag (default: v0.12.6, matching the source machine)
   TAILSCALE_AUTH_KEY      Auth key for unattended enrollment (never saved to configs)
   TAILSCALE_AUTH_KEY_FILE Alternative to passing the key through the environment
 EOF
@@ -79,7 +79,7 @@ CONFIG_DIR=${XDG_CONFIG_HOME:-$HOME/.config}
 ZSH_DOT_DIR=${ZDOTDIR:-$HOME}
 [[ $CONFIG_DIR == /* && $ZSH_DOT_DIR == /* ]] || die 'XDG_CONFIG_HOME and ZDOTDIR must be absolute paths'
 LOCAL_BIN="$HOME/.local/bin"
-NVIM_VERSION=${NVIM_VERSION:-v0.11.3}
+NVIM_VERSION=${NVIM_VERSION:-v0.12.6}
 export BUN_INSTALL="${BUN_INSTALL:-$HOME/.bun}"
 export PATH="$LOCAL_BIN:$BUN_INSTALL/bin:$PATH"
 TEMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/dotfiles.XXXXXX")

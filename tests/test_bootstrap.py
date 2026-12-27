@@ -41,7 +41,7 @@ elif name == "git":
 elif name == "node":
     sys.exit(int(os.environ.get("MOCK_OLD_NODE", "0")))
 elif name == "nvim":
-    print("NVIM " + os.environ.get("MOCK_NVIM_VERSION", "v0.11.3"))
+    print("NVIM " + os.environ.get("MOCK_NVIM_VERSION", "v0.12.6"))
 elif name == "brew":
     if args == ["install", "tailscale"]:
         pathlib.Path(os.environ["MOCK_BIN"], "tailscale").symlink_to(os.environ["MOCK_DRIVER"])
@@ -85,7 +85,7 @@ elif name == "curl":
                 tar.addfile(info, io.BytesIO(content))
     elif "neovim/releases/download" in url:
         archive = url.rsplit("/", 1)[1].removesuffix(".tar.gz")
-        content = b'#!/bin/sh\nMOCK_NVIM_VERSION=v0.11.3 exec "$MOCK_BIN/nvim" "$@"\n'
+        content = b'#!/bin/sh\nMOCK_NVIM_VERSION=v0.12.6 exec "$MOCK_BIN/nvim" "$@"\n'
         with tarfile.open(output, "w:gz") as tar:
             info = tarfile.TarInfo(archive + "/bin/nvim")
             info.size, info.mode = len(content), 0o755
@@ -125,6 +125,8 @@ class BootstrapTests(unittest.TestCase):
                                .replace("/Applications/Tailscale.app/Contents/MacOS/Tailscale", str(self.root / "missing-tailscale-app")))
         self.env = {
             "HOME": str(self.home),
+            # Apple's Python caches the mock commands under ~/Library by default.
+            "PYTHONDONTWRITEBYTECODE": "1",
             "PATH": str(self.bin) + ":/usr/bin:/bin:/usr/sbin:/sbin",
             "XDG_CONFIG_HOME": str(self.home / ".config"),
             "GIT_CONFIG_GLOBAL": str(self.home / ".gitconfig"),
@@ -169,6 +171,30 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse((self.home / ".local/state/dotfiles/backups").exists())
         for name in ["brew", "apt-get", "curl", "chsh", "tailscale"]:
             self.assertEqual(self.commands(name), [])
+
+    @unittest.skipUnless(shutil.which("zsh"), "Zsh required for shell shortcuts")
+    def test_zsh_shortcuts_override_plugin_and_forward_arguments(self):
+        self.run_bootstrap("--config-only")
+        script = r"""
+        alias gp='git push'
+        alias grb='git rebase'
+        source "$XDG_CONFIG_HOME/dotfiles/aliases.zsh" || exit 1
+        git() { print -r -- "$*" }
+        gp feature
+        rb
+        grb main
+        """
+        # Read one command at a time so Zsh expands aliases after sourcing.
+        output = subprocess.check_output([shutil.which("zsh"), "-f", "-s"],
+                                         input=script, env=self.env, text=True)
+        self.assertEqual(output.splitlines(), [
+            "pull --rebase --autostash origin feature",
+            "pull --rebase --autostash origin dev",
+            "push --force-with-lease",
+            "fetch origin main",
+            "rebase --autostash origin/main",
+            "grb: rebased onto origin/main",
+        ])
 
     def test_backups_preserve_symlinks_old_nvim_and_git_credentials(self):
         old_shell = self.home / "original.zshrc"
@@ -300,7 +326,7 @@ class BootstrapTests(unittest.TestCase):
     def test_neovim_download_uses_detected_architecture(self):
         self.env["MOCK_NVIM_VERSION"] = "v0.9.0"
         self.run_bootstrap("--yes", "--skip-shell", "--skip-nvim-plugins")
-        self.assertTrue(any("nvim-linux-arm64.tar.gz" in " ".join(c) for c in self.commands("curl")))
+        self.assertTrue(any("v0.12.6/nvim-linux-arm64.tar.gz" in " ".join(c) for c in self.commands("curl")))
         self.assertTrue((self.home / ".local/bin/nvim").is_symlink())
 
     def test_fresh_ubuntu_downloads_lazygit_and_current_node_lts(self):

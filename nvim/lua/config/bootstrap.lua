@@ -11,6 +11,22 @@ function M.restore()
   lock._loaded = true
   require("lazy").restore({ wait = true })
 
+  -- LazyVim can start Mason jobs during the first plugin build. Quitting
+  -- immediately cancels them, including the Tree-sitter CLI installation.
+  local registry = package.loaded["mason-registry"]
+  if registry then
+    local tools = vim.deepcopy(LazyVim.opts("mason.nvim").ensure_installed or {})
+    table.insert(tools, "tree-sitter-cli")
+    vim.wait(60000, function()
+      for _, name in ipairs(tools) do
+        if registry.has_package(name) and registry.get_package(name):is_installing() then
+          return false
+        end
+      end
+      return true
+    end, 100)
+  end
+
   local errors = {}
   local plugins = require("lazy.core.config").plugins
   for name, pin in pairs(pins) do

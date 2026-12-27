@@ -36,7 +36,7 @@ The script installs:
   official installers. Debian and Ubuntu get a current Node LTS binary if Node
   22+ isn't installed.
 - btop with the source machine's layout and display settings.
-- Neovim **v0.11.3**, matching the source machine, and the plugin revisions in
+- Neovim **v0.12.6**, matching the source machine, and the plugin revisions in
   `nvim/lazy-lock.json`. It restores plugins in headless mode. Language servers,
   formatters, and parsers managed by Mason/Tree-sitter may finish installing when
   you first open Neovim; they need internet access. Run `:LazyHealth` to inspect.
@@ -46,13 +46,13 @@ It copies the following configs and changes the user's login shell to Zsh:
 | Source | Destination | Settings |
 | --- | --- | --- |
 | `shell/zshrc` | `~/.zshrc` | Oh My Zsh `amuse`, Git plugin, completions, history, key bindings |
-| `shell/aliases.zsh` | `~/.config/dotfiles/aliases.zsh` | Personal `vi`, `taa`, `tdd` aliases |
+| `shell/aliases.zsh` | `~/.config/dotfiles/aliases.zsh` | Personal editor, tmux, Yarn and Git shortcuts |
 | `shell/zprofile` | `~/.zprofile` | Portable Homebrew and PATH setup |
 | `shell/env.zsh` | `~/.config/dotfiles/env.zsh` | Bun/local binaries, Neovim as editor |
 | `git/gitconfig` | `~/.config/dotfiles/gitconfig` | Git identity: daksh / akshd@outlook.com |
 | `git/ignore` | `~/.config/git/ignore` | Ignore local Claude settings |
 | `tmux/tmux.conf` | `~/.tmux.conf` | Ctrl-A prefix, mouse, colors, pane/window bindings |
-| `nvim/` | `~/.config/nvim/` | LazyVim, Gruvbox, TypeScript/JSON, Pyright, hidden-file picker |
+| `nvim/` | `~/.config/nvim/` | LazyVim, Rosé Pine Moon, Diffview, Claude Code, Markdown, TypeScript, JSON, project-local Biome |
 | `wezterm/wezterm.lua` | `~/.wezterm.lua` | Framer colors, 14pt font, 120×28 window, Option-arrow word movement |
 | `rex/init.lua`, `rex/worktrees.lua` | `~/.config/rex/` | Git worktree actions, Ctrl-A then Tab or Shift-Tab switches tabs, Ctrl-A twice sends Ctrl-A, Alt-Up/Down moves between panes |
 | `btop/btop.conf` | `~/.config/btop/btop.conf` | Network/process/CPU/memory layout, colors, graphs |
@@ -92,10 +92,19 @@ Some familiar shortcuts:
 | `ga`, `gaa`, `gcmsg` | Stage files, stage all, commit with a message |
 | `gco`, `gcb`, `gsw` | Checkout, create branch, switch branch |
 | `gd`, `gds`, `glog` | Diff, staged diff, graph log |
-| `gl`, `gp`, `gpr` | Pull, push, pull with rebase |
+| `gc`, `gs`, `glg` | Checkout, show, one-line log |
+| `gl`, `gpr` | Pull, pull with rebase |
+| `gp [branch]` | Pull from origin with rebase and autostash |
+| `rb` | Run `gp dev`, then push with `--force-with-lease` on success |
+| `grb [base]` | Fetch and rebase onto `origin/<base>` (default `dev`). Launch Claude Code on unresolved conflicts if installed |
+| `commit` | Run Yarn prettify, lint with fixes and typecheck |
 | `gsta`, `gstp`, `gwt` | Stash, pop stash, worktree |
 | `ll`, `la`, `l` | Directory listings |
 | `md`, `..`, `...`, `-`, `1`–`9` | Make directory, parent navigation, directory stack |
+
+These shortcuts override some Oh My Zsh defaults. In particular, `gp` pulls and
+`gc` checks out a branch. Use `git push` and `git commit` for those operations.
+The bootstrap does not install Yarn or Claude Code.
 
 Run `alias` for the complete alias list and `functions <name>` to inspect a
 helper such as `git_main_branch`. Shell history settings are retained (50,000

@@ -1,27 +1,22 @@
 return {
-  -- snacks.nvim picker config
   {
     "folke/snacks.nvim",
     opts = {
       picker = {
         sources = {
           explorer = { hidden = true, ignored = true },
-          files = { hidden = true, ignored = true },
+          files = { hidden = true, ignored = true, exclude = { "node_modules", "dist", "%.test%.ts$" } },
         },
       },
     },
   },
 
-  -- mason for installing tools
   {
-    "mason-org/mason.nvim",
+    "lewis6991/gitsigns.nvim",
     opts = {
-      ensure_installed = {
-        "stylua",
-        "shellcheck",
-        "shfmt",
-        "flake8",
-      },
+      current_line_blame = true,
+      current_line_blame_opts = { virt_text_pos = "eol", delay = 1000 },
+      current_line_blame_formatter = "<author>, <author_time:%R> - <summary>",
     },
   },
 }
