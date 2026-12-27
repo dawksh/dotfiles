@@ -27,6 +27,12 @@ function M.restore()
     end, 100)
   end
 
+  -- Closing Neovim during parser compilation leaves stale build locks.
+  if vim.fn.executable("tree-sitter") == 1 then
+    local parsers = LazyVim.opts("nvim-treesitter").ensure_installed
+    require("nvim-treesitter").install(parsers):wait(300000)
+  end
+
   local errors = {}
   local plugins = require("lazy.core.config").plugins
   for name, pin in pairs(pins) do
