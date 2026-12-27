@@ -54,7 +54,7 @@ It copies the following configs and changes the user's login shell to Zsh:
 | `tmux/tmux.conf` | `~/.tmux.conf` | Ctrl-A prefix, mouse, colors, pane/window bindings |
 | `nvim/` | `~/.config/nvim/` | LazyVim, Gruvbox, TypeScript/JSON, Pyright, hidden-file picker |
 | `wezterm/wezterm.lua` | `~/.wezterm.lua` | Framer colors, 14pt font, 120×28 window, Option-arrow word movement |
-| `rex/init.lua` | `~/.config/rex/init.lua` | Ctrl-A then Tab or Shift-Tab switches tabs, Ctrl-A twice sends Ctrl-A, Alt-Up/Down moves between panes |
+| `rex/init.lua`, `rex/worktrees.lua` | `~/.config/rex/` | Git worktree actions, Ctrl-A then Tab or Shift-Tab switches tabs, Ctrl-A twice sends Ctrl-A, Alt-Up/Down moves between panes |
 | `btop/btop.conf` | `~/.config/btop/btop.conf` | Network/process/CPU/memory layout, colors, graphs |
 | `neofetch/config.conf` | `~/.config/neofetch/config.conf` | System information and appearance preferences |
 | `supertree/` | `~/.config/supertree/` | Codex harness preference, worktree/sidebar/window shortcuts |
@@ -67,11 +67,6 @@ integrations are enabled only if installed. These tools, WezTerm, Rex, Neofetch,
 Supertree (`st`), and Codex are not installed by this repo. Their captured configs
 take effect when the corresponding programs are installed. WezTerm settings
 apply on the computer running WezTerm, including for SSH sessions.
-
-Edit `rex/init.lua` in this checkout to change Rex shortcuts. To check the
-bindings before installing them, run `rex config check rex/init.lua`. The
-bootstrap copies only `init.lua` into the Rex config directory and preserves
-other files there. If you set `REX_CONFIG`, Rex reads that file instead.
 
 Supertree retains the source machine's Codex command, including its
 `--dangerously-bypass-approvals-and-sandbox` option. Edit
@@ -111,6 +106,39 @@ Add machine-specific settings/secrets to `~/.zshrc.local` or
 SSH keys, API tokens, GitHub authentication, and application state are not copied.
 For editor icons, select a Nerd Font in the terminal on your laptop, including
 when connecting to a server over SSH.
+
+## Rex worktrees
+
+Open the Rex command palette and search for `worktree`. The two actions work
+on local repositories and have no shortcut bindings.
+
+- **Open Worktree…** lists checkouts for the focused terminal's repository.
+  Choose **Switch repository…** to pick another project under `~/projects`
+  or enter a path. This project picker also opens outside a Git checkout.
+- **New Worktree…** asks for a branch name. For a new branch, choose the
+  current commit or a local branch as the base. For an existing branch,
+  Rex opens its checkout or creates one if needed. New directories live
+  under `~/projects/.worktrees/`.
+
+Each checkout gets a Rex session named `repo/branch` with Codex
+(`codex --no-daemon`), Neovim and a login shell. Codex gets focus on first
+open. Reopening selects the same session, even after a rename, and leaves
+its tabs alone. Closing the session leaves the worktree on disk. The next
+open starts fresh programs. Session IDs are stored under
+`${XDG_STATE_HOME:-~/.local/state}/rex/worktrees/`.
+
+These actions use Git directly. Existing Supertree checkouts are available,
+but its running programs stay in Supertree. Rex skips Supertree's setup
+hooks, dependency linking and environment file copies. Close programs in a
+checkout before removing it with your usual Git tools.
+
+Run `rex config check rex/init.lua` to check the source files. Bootstrap copies
+`init.lua` and `worktrees.lua` individually, preserving other Rex files.
+Use `rex config reload` after installing changes. If you set `REX_CONFIG`,
+Rex reads that file instead. The worktree tests run when Rex is installed.
+They use a temporary home, a private Rex server and test Git repositories.
+
+## Tailscale and installation options
 
 At the end, the script asks for a **Tailscale auth key** (`tskey-auth-…`) with input
 hidden. Press Enter to skip both installation and enrollment. If supplied, it
