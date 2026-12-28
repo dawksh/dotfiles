@@ -481,11 +481,17 @@ local function split(ctx, down)
   local name = choose(down and "Split below" or "Split right", claude, true, host.remote)
   if not name then return end
   if info then check_directory(host, info) end
+  -- After the picker closes, Rex.app restores keyboard focus to the anchor.
+  -- Let the client move once from that pane, even in a nested split.
+  local client_focus = ctx.client_id and (ctx.origin == "key" or ctx.origin == "palette")
   call("session.new_split", {
     session_id = ctx.session_id, anchor_id = ctx.block_id,
     direction = down and "vertical" or "horizontal", side = "after",
-    layout = tab(host, dir, name).layout, focus = true,
+    layout = tab(host, dir, name).layout, focus = not client_focus,
   })
+  if client_focus then
+    rex.client.queue("pane.focus", { direction = down and "down" or "right", wrap = false })
+  end
 end
 
 local function is_agent_process(p, role)

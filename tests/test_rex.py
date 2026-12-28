@@ -40,7 +40,9 @@ local function prompt(options)
   error("Missing choice " .. answer .. " in " .. options.title)
 end
 rex.ui.pick, rex.ui.input = prompt, prompt
+local queue = rex.client.queue
 rex.client.queue = function(name, args)
+  if name == "pane.focus" then return queue(name, args) end
   if name == "session.select" then
     result.selection = args
     return
@@ -316,6 +318,35 @@ class WorktreeTests(unittest.TestCase):
         self.assertFalse(self.rex("ls", "--json")["sessions"])
         self.assertEqual(self.git("branch", "--show-current"), "main")
 
+    def test_split_queues_one_focus_move_into_new_pane(self):
+        sid = self.choose("main")["selection"]["session_id"]
+
+        def focused():
+            view = self.rex("session", "inspect", sid, "--json")
+            return next(w["focused_block_id"] for w in view["windows"] if w["window_id"] == view["active_window_id"])
+
+        def blocks():
+            return {b["block_id"] for b in self.rex("block", "ls", "-s", sid, "--json")["blocks"]}
+
+        def split(direction, origin, answers):
+            request = {"session_id": sid, "block_id": focused(), "origin": origin,
+                       "action": "worktree_split_" + direction, "args": {"answers": answers}}
+            response = self.rex("api", "call", "client.action", json.dumps(request))
+            return json.loads(response)["client_actions"] or []
+
+        anchor = focused()
+        self.assertEqual(split("right", "key", []), [])
+        self.assertEqual(focused(), anchor)
+        for direction, origin in [("right", "key"), ("down", "key"), ("right", "palette")]:
+            before, anchor = blocks(), focused()
+            actions = split(direction, origin, ["Shell"])
+            new, = blocks() - before
+            self.assertEqual(focused(), anchor)
+            self.assertEqual(actions, [{"action": "pane.focus", "args": {"direction": direction, "wrap": False}}])
+            # Apply the queued move to the private server's real split layout.
+            self.rex("api", "call", "-s", sid, "session.focus_direction", json.dumps(actions[0]["args"]))
+            self.assertEqual(focused(), new)
+
     def test_agent_key_recovers_replacement_pane_without_duplicating_tab(self):
         sid = self.choose("main")["selection"]["session_id"]
         original = self.rex("session", "inspect", sid, "--json")["windows"][0]
@@ -434,7 +465,12 @@ echo '{"sessions":[{"label":"test","session_id":"remote"}]}'
             view = self.rex("session", "inspect", sid, "--json")
             self.assertEqual([w["label"] for w in view["windows"]], ["Claude", "Shell"])
             self.assertEqual(view["active_window_id"], view["windows"][int(action != "worktree_agent")]["window_id"])
-        split = remote(sid, "worktree_split_right", "Codex")
+        request = {"session_id": sid, "origin": "key", "action": "worktree_split_right",
+                   "args": {"remote": True, "local_id": local, "answers": ["Codex"], "focused": str(self.repo)}}
+        response = json.loads(self.rex("api", "call", "client.action", json.dumps(request)))
+        self.assertEqual(response["client_actions"], [{"action": "pane.focus",
+                                                       "args": {"direction": "right", "wrap": False}}])
+        split = response["result"]
         self.assertEqual([p["title"] for p in split["programs"]], ["Codex", "Claude", "Shell"])
         self.assertEqual(split["tabs"][0]["command"], [str(binaries / "codex"), "--no-daemon"])
         self.rex("new", "ordinary", "--", "/bin/sleep", "120")

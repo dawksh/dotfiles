@@ -190,7 +190,7 @@ ending the session or restarting the VPS stops the running agent.
 | Option-H, Option-J, Option-K, Option-L | Focus the pane to the left, below, above or right, respectively |
 | Option-X | Close the focused pane |
 | Option-W | Show Mac and VPS worktrees by most recent use, with the current one last. Press Return to go back to the previous worktree. |
-| Option-V, Option-Shift-V | Split right or below and choose an agent or shell. Neovim is available locally. |
+| Option-V, Option-Shift-V | Split right or below and focus the new pane after choosing an agent, shell or local Neovim. |
 | Cmd-Ctrl-W | Confirm closing the session while keeping the checkout on disk |
 
 Reopening selects the same session, even after a rename, and leaves its tabs
