@@ -149,6 +149,19 @@ use that machine. Files and credentials stay on their original host.
   Rex opens its checkout or creates one if needed. New directories live
   under `~/projects/.worktrees/`.
 
+When Rex creates a checkout, it uses Python 3 to symlink installed dependencies
+from the main checkout on the same host. It links root and nested Node
+`node_modules`, Python `.venv` and `venv`, Composer `vendor` and Ruby
+`vendor/bundle`. Tracked project manifests identify package directories.
+Rex skips missing dependencies, tracked sources and existing destinations.
+Reopening a checkout leaves it alone.
+
+Installs and upgrades through a link can change dependencies for every
+checkout sharing it. For a branch that needs different versions, unlink
+the symlink before installing its own dependencies. Git ignore patterns
+ending in `/` match directories only, so use `node_modules` to ignore
+both the directory and the link.
+
 The picker finds main Git repositories up to three folders below your home
 directory, including layouts like `~/repo`, `~/work/repo` and `~/src/org/repo`.
 It skips hidden directories, dependency folders, common macOS system and
@@ -171,7 +184,7 @@ ending the session or restarting the VPS stops the running agent.
 
 | Shortcut | Action |
 | --- | --- |
-| Option-1 | Focus or start the selected agent |
+| Option-1 | Focus the selected agent, including a replacement pane after a split. Start it if missing. |
 | Option-2 | Focus or start Neovim locally or the shell on a remote host |
 | Option-3 | Focus or start the shell on either host |
 | Option-H, Option-J, Option-K, Option-L | Focus the pane to the left, below, above or right, respectively |
@@ -184,6 +197,10 @@ Reopening selects the same session, even after a rename, and leaves its tabs
 alone. A closed session starts fresh programs the next time you open it.
 The picker tracks worktree opens, switches and tab shortcuts. Repeating
 Option-W then Return toggles between two worktrees.
+Option-W reads remote session lists from a local cache. Opening the picker
+refreshes lists older than 30 seconds in the background. A session changed
+outside the worktree actions may appear or disappear on the next opening.
+Selecting a VPS worktree checks the live session order before switching.
 Rex for Mac resolves queued Go to Session actions locally. To reach a VPS
 worktree, the picker steps through sessions in sidebar order, counting
 ordinary sessions along the way. The picker assumes the Mac is listed first.
@@ -192,7 +209,7 @@ Session IDs and pane assignments stay under
 
 These actions use Git directly. Existing Supertree checkouts are available,
 but its running programs stay in Supertree. Rex skips Supertree's setup
-hooks, dependency linking and environment file copies. Close programs in a
+hooks and environment file copies. Close programs in a
 checkout before removing it with your usual Git tools.
 
 Run `rex config check rex/init.lua` to check the source files. Bootstrap copies

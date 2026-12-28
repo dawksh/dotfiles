@@ -165,6 +165,43 @@ local function save_session(id, info)
   assert(os.rename(path .. ".tmp", path))
 end
 
+-- Cache only session IDs, labels and their sidebar order on the Mac.
+local bundled = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+local function cache_key(label)
+  return "sidebar-" .. label:gsub("[^%w.%-]", function(c) return ("_%02x"):format(c:byte()) end)
+end
+
+local function remember_sessions(label, sessions)
+  save_session(cache_key(label), { updated = os.time(), response = { sessions = sessions or {} } })
+  return sessions or {}
+end
+
+-- Refresh at most one request per host at a time. Never overwrite a newer
+-- list saved by a foreground open/close while the command was running.
+local refresh = [=[
+umask 077
+file=$1
+lock=$file.refresh
+mkdir "$lock" 2>/dev/null || exit 0
+trap 'rm -f "$lock/start" "$lock/list" "$lock/new"; rmdir "$lock"' EXIT
+: > "$lock/start"
+exe=$(command -v rex) || exe=$3
+"$exe" --autostart=false --timeout 8s -S "$2" ls --json > "$lock/list" || exit 1
+[ "$file" -nt "$lock/start" ] && exit 0
+printf '{"updated":%s,"response":%s}\n' "$(date +%s)" "$(cat "$lock/list")" > "$lock/new" &&
+  mv "$lock/new" "$file"
+]=]
+
+local function cached_sessions(label)
+  local key = cache_key(label)
+  local cache = read_session(key)
+  if not cache or os.time() - cache.updated >= 30 then
+    rex.exec.start({ "/bin/sh", "-c", refresh, "rex-refresh", state .. "/" .. key .. ".json", label, bundled },
+      { detach = true })
+  end
+  return cache and cache.response.sessions or {}
+end
+
 -- Older sessions have only a directory index. The first shortcut can inspect
 -- the windows once the client is attached to the selected session.
 local function load_slots(id, info)
@@ -211,7 +248,8 @@ local function select_session(host, id, window)
     return rex.client.queue("session.select", { session_id = id, window_id = window })
   end
   if id ~= host.session_id then
-    step_sessions(call("session.list").sessions or {}, host.session_id, id)
+    local sessions = remember_sessions(host.server, call("session.list").sessions)
+    step_sessions(sessions, host.session_id, id)
     -- Only brand-new sessions request a tab here. The agent is first and
     -- the new session cannot be inspected until the client attaches.
     if window then rex.client.queue("client.tab.goto", { index = 1 }) end
@@ -290,6 +328,45 @@ local function open_tree(host, main, tree)
   select_session(host, created.session_id, windows[1].window_id)
 end
 
+-- Run once on the checkout's host, before starting the agent. Use Git's
+-- manifest list to find nested packages without walking dependency trees.
+local link_dependencies = [=[
+import os, subprocess, sys
+from pathlib import Path
+
+main, tree = map(Path, sys.argv[1:])
+python = (".venv", "venv")
+modules = {
+    "package.json": ("node_modules",),
+    "pyproject.toml": python, "requirements.txt": python, "Pipfile": python,
+    "setup.py": python, "setup.cfg": python,
+    "composer.json": ("vendor",), "Gemfile": ("vendor/bundle",),
+}
+patterns = list(modules) + ["*/" + name for name in modules]
+files = subprocess.check_output(["git", "ls-files", "-z", "--", *patterns], cwd=tree)
+paths = {Path("node_modules")}
+for raw in files.split(b"\0"):
+    if raw:
+        manifest = Path(os.fsdecode(raw))
+        paths.update(manifest.parent / name for name in modules.get(manifest.name, ()))
+
+for rel in sorted(paths):
+    src, dst = main / rel, tree / rel
+    try:
+        if not src.is_dir() or os.path.lexists(dst):
+            continue
+        # A branch can replace a package's parent with a symlink.
+        if src.resolve() != src or dst.parent.resolve() != dst.parent:
+            continue
+        # Never expose code tracked only on the main branch as dependencies.
+        if subprocess.check_output(["git", "--literal-pathspecs", "ls-files", "-z", "--", str(rel)], cwd=main):
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.symlink_to(src, target_is_directory=True)
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
+        print(f"Could not link {rel}: {exc}", file=sys.stderr)
+]=]
+
 local function create_tree(host, repo, trees)
   local main = trees[1].path
   local branch = ask(rex.ui.input, { title = "New worktree in " .. basename(main), placeholder = "Branch name" })
@@ -317,7 +394,13 @@ local function create_tree(host, repo, trees)
   end
   -- Use Git's canonical path, including when ~/projects is a symlink.
   for _, tree in ipairs(worktrees(host, repo)) do
-    if tree.branch == branch then return open_tree(host, main, tree) end
+    if tree.branch == branch then
+      local result, err = host.exec({ "python3", "-I", "-c", link_dependencies, main, tree.path })
+      if not result or not result.ok or result.stderr ~= "" then
+        rex.log("Worktree dependency links", result and result.stderr or tostring(err))
+      end
+      return open_tree(host, main, tree)
+    end
   end
   error("Could not find the new checkout. Reopen the worktree picker.", 0)
 end
@@ -405,6 +488,15 @@ local function split(ctx, down)
   })
 end
 
+local function is_agent_process(p, role)
+  if not p then return false end
+  for _, field in ipairs({ "invoked_path", "script", "name", "path", "argv0" }) do
+    local exe = p[field] and basename(p[field])
+    if exe and exe:lower():gsub("%.js$", "") == role:lower() then return true end
+  end
+  return false
+end
+
 local function show_slot(ctx, number, pick)
   local id = ctx.session_id
   local host = workspace_host(ctx)
@@ -433,14 +525,32 @@ local function show_slot(ctx, number, pick)
 
   -- Check membership before focusing. A tab may have been renamed, split or closed.
   local placed = {}
-  for _, b in ipairs(call("session.list_blocks", { session_id = id }).blocks) do
+  local blocks = call("session.list_blocks", { session_id = id }).blocks
+  for _, b in ipairs(blocks) do
     if b.window_id then placed[b.block_id] = b.window_id end
   end
+  local function alive(p)
+    -- A failed process lookup isn't evidence that the pane exited.
+    return not p or not p.last_exit or p.foreground or p.child
+  end
   local function running(role)
-    local block = info.slots[role]
-    if not placed[block] then return end
-    local p = process(block)
-    if p and (p.foreground or not p.last_exit) then return block end
+    local saved = info.slots[role]
+    if placed[saved] and alive(process(saved)) then return saved end
+    if not agents[role] then return end
+
+    -- Closing one side of a split can leave a replacement agent in the
+    -- original tab. Prefer its pane label, then check renamed terminals.
+    for _, b in ipairs(blocks) do
+      if b.window_id and b.label == role and alive(process(b.block_id)) then return b.block_id end
+    end
+    for _, b in ipairs(blocks) do
+      if b.window_id and b.creator_name == "com.superlogical.terminal" then
+        local p = process(b.block_id)
+        if p and (is_agent_process(p.foreground, role) or is_agent_process(p.child, role)) then
+          return b.block_id
+        end
+      end
+    end
   end
   local block = running(name)
   if number == 1 and name ~= "Claude" and not pick and not block then
@@ -448,8 +558,10 @@ local function show_slot(ctx, number, pick)
     block = running(name)
   end
   local window = placed[block]
+  local recovered = block and info.slots[name] ~= block
   if block then
     call("session.focus_block", { session_id = id, block_id = block })
+    if recovered then info.slots[name] = block end
   else
     check_directory(host, info)
     local args = tab(host, info.dir, name)
@@ -467,8 +579,8 @@ local function show_slot(ctx, number, pick)
     end
     info.agent = name
   end
+  if changed or recovered then save_session(id, info) end
   if changed then
-    save_session(id, info)
     local windows = call("session.view", { session_id = id }).windows
     local before = windows[number]
     if before and before.window_id ~= window then
@@ -491,7 +603,6 @@ end
 -- which lets a VPS tab include the Mac's sessions in the same picker.
 local function local_sessions(ctx)
   if not ctx.server then return call("session.list").sessions end
-  local bundled = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
   for _, exe in ipairs({ "rex", bundled }) do
     local result = rex.exec({ exe, "--autostart=false", "ls", "--json" })
     if result and result.ok then return assert(rex.json.decode(result.stdout)).sessions end
@@ -499,7 +610,7 @@ local function local_sessions(ctx)
   error("Could not list local Rex sessions.", 0)
 end
 
-local function sidebar(ctx)
+local function sidebar(ctx, live)
   local ordered = {}
   local function append(label, sessions)
     for _, s in ipairs(sessions or {}) do
@@ -507,16 +618,22 @@ local function sidebar(ctx)
     end
   end
   append(nil, local_sessions(ctx))
-  local seen = {}
-  for _, label in ipairs(rex.servers() or {}) do
-    seen[label] = true
-    local ok, response = pcall(function()
-      if label == ctx.server then return call("session.list") end
-      return rex.server(label).call("session.list")
-    end)
-    if ok and response then append(label, response.sessions) end
+  local labels, seen = rex.servers() or {}, {}
+  if ctx.server then labels[#labels + 1] = ctx.server end
+  for _, label in ipairs(labels) do
+    if not seen[label] then
+      seen[label] = true
+      if live then
+        local response, err
+        if label == ctx.server then response = call("session.list")
+        else response, err = rex.server(label).call("session.list") end
+        if not response then error(tostring(err), 0) end
+        append(label, remember_sessions(label, response.sessions))
+      else
+        append(label, cached_sessions(label))
+      end
+    end
   end
-  if ctx.server and not seen[ctx.server] then append(ctx.server, call("session.list").sessions) end
   return ordered
 end
 
@@ -569,9 +686,10 @@ local function switch_worktree(ctx)
     check_directory(mac, target.info)
     select_session(mac, id)
   elseif target.session.server == ctx.server then
-    select_session(workspace_host(ctx), id)
+    local sessions = remember_sessions(ctx.server, call("session.list").sessions)
+    step_sessions(sessions, ctx.session_id, id)
   else
-    step_sessions(sidebar(ctx), ctx.session_id, id)
+    step_sessions(sidebar(ctx, true), ctx.session_id, id)
   end
   mark_recent(ctx.session_id)
   mark_recent(id)
@@ -600,5 +718,14 @@ shortcut("cmd+ctrl+w", "worktree_close", "Close Worktree Session…", function(c
       { id = "close", title = "Close all tabs and programs", subtitle = "Keep the Git worktree and files on disk" },
     },
   })
-  if choice == "close" then call("session.destroy", { session_id = id, undoable = true }) end
+  if choice == "close" then
+    call("session.destroy", { session_id = id, undoable = true })
+    if ctx.server then
+      local remaining = {}
+      for _, s in ipairs(cached_sessions(ctx.server)) do
+        if s.session_id ~= id then remaining[#remaining + 1] = s end
+      end
+      remember_sessions(ctx.server, remaining)
+    end
+  end
 end)

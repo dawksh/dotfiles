@@ -72,7 +72,7 @@ return function(ctx)
   local sid = assert(ctx.session_id, "Select a Rex session on the remote host first.")
   local status, err = rex.call("server.status")
   if not status then error(tostring(err), 0) end
-  local host = { id = assert(status.host_id), remote = true, session_id = sid }
+  local host = { id = assert(status.host_id), remote = true, server = ctx.server, session_id = sid }
   function host.exec(argv) return remote_exec(sid, argv) end
   return setmetatable(host, { __index = function(self, key)
     if key == "home" or key == "roots" or key == "programs" then

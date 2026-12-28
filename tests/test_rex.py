@@ -58,6 +58,7 @@ local exec = rex.exec
 local local_id, remote_focus
 -- Present the first session as local and all later ones as a second server.
 local function sessions(remote)
+  if remote then result.live_reads = (result.live_reads or 0) + 1 end
   local all = call("session.list").sessions
   local entries = {}
   for _, s in ipairs(all) do
@@ -65,12 +66,20 @@ local function sessions(remote)
   end
   return { sessions = entries }
 end
-rex.exec = function(argv, opts)
+local function execute(_, argv, opts)
   if local_id and argv[2] == "--autostart=false" then
     return { ok = true, stdout = rex.json.encode(sessions(false)) }
   end
   return exec(argv, opts)
 end
+rex.exec = setmetatable({ start = function(argv, opts)
+  assert(opts.detach and argv[4] == "rex-refresh" and argv[6] == "test-vps")
+  result.refresh = true
+  -- Only allow the fixture CLI in the background refresh.
+  argv[3] = 'PATH="$HOME/bin:/usr/bin:/bin"\n' .. argv[3]
+  argv[7] = "/usr/bin/false"
+  return exec.start(argv, opts)
+end }, { __call = execute })
 rex.servers = function() return local_id and { "test-vps" } or {} end
 rex.server = function(label)
   assert(label == "test-vps")
@@ -183,6 +192,54 @@ class WorktreeTests(unittest.TestCase):
         self.rex("kill", selection["session_id"])
         self.assertNotEqual(self.choose("feat/login")["selection"]["session_id"], selection["session_id"])
 
+    def test_new_worktrees_link_local_dependencies_once(self):
+        for name in ("package.json", "apps/web ui/package.json", "docs/package.json",
+                     "tools/pyproject.toml", "php/composer.json", "ruby/Gemfile"):
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        (self.repo / ".gitignore").write_text("node_modules\n.venv\nvendor\n.env\n")
+        self.git("add", ".")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "packages")
+        self.git("branch", "review")
+        dependencies = ["node_modules", "apps/web ui/node_modules", "tools/.venv", "php/vendor", "ruby/vendor/bundle"]
+        for name in dependencies:
+            (self.repo / name).mkdir(parents=True)
+        (self.repo / ".env").touch()
+
+        for branch, answers in [("feature", ["main"]), ("review", [])]:
+            opened = self.choose(branch, *answers, action="worktree_new")
+            path = Path(opened["tabs"][0]["dir"])
+            for name in dependencies:
+                self.assertTrue((path / name).is_symlink(), name)
+                self.assertTrue((path / name).samefile(self.repo / name))
+            self.assertFalse(os.path.lexists(path / "docs/node_modules"))
+            self.assertFalse(os.path.lexists(path / ".env"))
+            self.assertEqual(self.git("-C", str(path), "status", "--porcelain"), "")
+
+        (path / "node_modules").unlink()
+        self.choose("review", action="worktree_new")
+        self.assertFalse(os.path.lexists(path / "node_modules"))
+        self.assertTrue((self.repo / "node_modules").is_dir())
+
+    def test_linking_skips_existing_destinations_and_symlink_parents(self):
+        outside = self.home / "outside"
+        outside.mkdir()
+        (self.repo / "Gemfile").touch()
+        (self.repo / "vendor").symlink_to(outside)
+        (self.repo / "node_modules").symlink_to("missing")
+        self.git("add", "Gemfile", "vendor", "node_modules")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "symlinks")
+        self.git("branch", "existing")
+        for name in ("vendor", "node_modules"):
+            (self.repo / name).unlink()
+        self.git("rm", "--cached", "vendor", "node_modules")
+        (self.repo / "vendor/bundle").mkdir(parents=True)
+        (self.repo / "node_modules").mkdir()
+        path = Path(self.choose("existing", action="worktree_new")["tabs"][0]["dir"])
+        self.assertEqual(os.readlink(path / "node_modules"), "missing")
+        self.assertFalse(os.path.lexists(outside / "bundle"))
+
     def test_switch_only_open_worktrees_in_reverse_open_order(self):
         main = self.choose("main")["selection"]["session_id"]
         feature = self.choose("new", "feature", "main")["selection"]["session_id"]
@@ -259,6 +316,25 @@ class WorktreeTests(unittest.TestCase):
         self.assertFalse(self.rex("ls", "--json")["sessions"])
         self.assertEqual(self.git("branch", "--show-current"), "main")
 
+    def test_agent_key_recovers_replacement_pane_without_duplicating_tab(self):
+        sid = self.choose("main")["selection"]["session_id"]
+        original = self.rex("session", "inspect", sid, "--json")["windows"][0]
+        self.rex("do", "worktree_split_right", "-s", sid, "-b", original["focused_block_id"],
+                 "--args", '{"answers":["Claude"]}', "--json")
+        self.rex("block", "close", "-s", sid, original["focused_block_id"])
+        before = self.rex("session", "inspect", sid, "--json")["windows"]
+        replacement = before[0]["focused_block_id"]
+        self.assertNotEqual(replacement, original["focused_block_id"])
+        for _ in range(2):
+            result = self.rex("do", "worktree_agent", "-s", sid, "--origin", "key",
+                              "--args", '{"answers":[]}', "--json")
+            self.assertNotIn("tabs", result)
+            self.assertEqual(result["selection"]["window_id"], original["window_id"])
+            view = self.rex("session", "inspect", sid, "--json")
+            self.assertEqual([w["window_id"] for w in view["windows"]], [w["window_id"] for w in before])
+            state = self.home / "state/rex/worktrees" / (sid + ".json")
+            self.assertEqual(json.loads(state.read_text())["slots"]["Claude"], replacement)
+
     def test_worktree_keys_select_and_restore_tabs(self):
         sid = self.choose("main")["selection"]["session_id"]
         self.rex("session", "rename", sid, "renamed")
@@ -291,6 +367,31 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual([r["title"] for r in opened["repositories"] if r["id"] != "path"],
                          ["api", "personal", self.repo.name])
 
+    def test_switch_refreshes_in_background_without_live_remote_reads(self):
+        local = self.choose("main")["selection"]["session_id"]
+        args = json.dumps({"local_id": local, "remote": False, "answers": []})
+        cache = self.home / "state/rex/worktrees/sidebar-test-vps.json"
+        exe = self.home / "bin/rex"
+        exe.parent.mkdir()
+        exe.write_text("""#!/bin/sh
+echo '{"sessions":[{"label":"test","session_id":"remote"}]}'
+""")
+        exe.chmod(0o700)
+
+        def picker():
+            result = self.rex("do", "worktree_switch", "-s", local, "--args", args, "--json")
+            self.assertNotIn("live_reads", result)
+            self.assertEqual([w["id"] for w in result["worktrees"]], [local])
+            return result
+
+        self.assertTrue(picker()["refresh"])
+        for _ in range(100):
+            if cache.exists():
+                break
+            time.sleep(0.02)
+        self.assertEqual(json.loads(cache.read_text())["response"]["sessions"][0]["label"], "test")
+        self.assertNotIn("refresh", picker())
+
     def test_remote_worktree_keeps_agent_and_shell_on_its_host(self):
         # Use the private server for the remote transport, including real unplaced
         # blocks. A local session with the same path must keep its own index.
@@ -315,12 +416,15 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual(self.choose("main")["selection"]["session_id"], local)
         self.assertFalse(remote(sid, "worktrees", "main")["navigation"])
         current = remote(sid, "worktree_switch", sid)
+        self.assertNotIn("live_reads", current)
+        self.assertNotIn("refresh", current)
         self.assertFalse(current["navigation"])
         self.assertNotIn("selection", current)
         self.assertEqual([w["id"] for w in current["worktrees"]], [local, sid])
         self.assertEqual([w["subtitle"].split(" · ")[0] for w in current["worktrees"]], ["Local", "test-vps"])
         self.assertEqual(remote(sid, "worktree_switch", "press Return")["selection"], {"session_id": local})
         cross = remote(local, "worktree_switch", "press Return")
+        self.assertEqual(cross["live_reads"], 1)
         self.assertEqual([w["id"] for w in cross["worktrees"]], [sid, local])
         self.assertEqual(cross["navigation"], [["session.next"], ["session.next"]])
         self.assertNotIn("selection", cross)
@@ -334,6 +438,7 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual([p["title"] for p in split["programs"]], ["Codex", "Claude", "Shell"])
         self.assertEqual(split["tabs"][0]["command"], [str(binaries / "codex"), "--no-daemon"])
         self.rex("new", "ordinary", "--", "/bin/sleep", "120")
+        (self.repo / "node_modules").mkdir()
         created = remote(sid, "worktree_new", "feature/vps", "main")
         self.assertEqual(created["navigation"], [["session.next"], ["session.next"], ["client.tab.goto", 1]])
         other = self.rex("ls", "--json")["sessions"][-1]["session_id"]
@@ -344,8 +449,12 @@ class WorktreeTests(unittest.TestCase):
         path = Path(created["tabs"][0]["dir"])
         self.assertTrue(path.is_relative_to(self.home / "projects/.worktrees"))
         self.assertEqual(self.git("-C", str(path), "branch", "--show-current"), "feature/vps")
+        self.assertTrue((path / "node_modules").is_symlink())
+        self.assertTrue((path / "node_modules").samefile(self.repo / "node_modules"))
         self.assertEqual(len(created["tabs"]), 2)
         self.assertEqual(len(self.rex("block", "ls", "-s", sid, "--json")["blocks"]), 3)
+        remote(other, "worktree_close", "close")
+        self.assertEqual([w["id"] for w in remote(local, "worktree_switch")["worktrees"]], [sid, local])
 
     def test_existing_branch_detached_checkout_and_repository_picker(self):
         self.git("branch", "review")
