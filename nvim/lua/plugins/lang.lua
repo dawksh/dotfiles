@@ -10,6 +10,11 @@ return {
   {
     "neovim/nvim-lspconfig",
     opts = {
+      diagnostics = {
+        -- Keep signs and underlines everywhere, expand the message at the cursor.
+        virtual_text = { current_line = true, spacing = 2 },
+        float = { border = "rounded", source = "if_many" },
+      },
       servers = {
         -- Use the project's Biome version to match its configuration format.
         biome = { mason = false },
